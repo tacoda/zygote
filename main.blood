@@ -107,6 +107,24 @@ pub struct EvidenceOut { version: str, evidence: Evidence }
 pub struct EvidenceListOut { version: str, state_id: str, evidence: Vec<Evidence> }
 
 @derive(std.Json)
+pub struct KeyOut { version: str, key: Key, out: str }
+
+@derive(std.Json)
+pub struct KeyListOut { version: str, keys: Vec<Key> }
+
+@derive(std.Json)
+pub struct VerifyOut {
+    version: str
+    id: str
+    kind: str
+    signed: bool
+    valid: bool
+    actor: str
+    signer: str
+    reason: str
+}
+
+@derive(std.Json)
 pub struct ConflictView {
     version: str
     id: str
@@ -241,6 +259,9 @@ pub fn help_json() -> str {
     cmds.push(cmd("conflict", clone_str_vec(["list | assign <cf_id> --owner <actor> | close <cf_id>", "--key", "k"]), "conflicts as work items: owner, status, close (C3)"))
     cmds.push(cmd("annotate", clone_str_vec(["<change>", "<path>", "--body", "text", "--key", "k"]), "anchor a note to (change, content), never a line"))
     cmds.push(cmd("policy", clone_str_vec(["show | set", "--default-role", "--grant <actor>=<role>", "--protect <prefix>", "--key", "k"]), "roles read<write<land<admin, protected paths (C12)"))
+    cmds.push(cmd("key", clone_str_vec(["gen --out <file>", "list"]), "ed25519 key: stores the public key, writes the private seed only to --out (§8)"))
+    cmds.push(cmd("verify", clone_str_vec(["evidence", "<ev_id>"]), "verify an evidence signature against the signer's registered key"))
+    cmds.push(cmd("evidence", clone_str_vec(["record", "<st_id>", "--check", "--verdict", "--log", "[--sign <key_id> --key-file <file>]", "--key", "k"]), "append-only evidence keyed by state id (C4); optional ed25519 signature (§8)"), )
     cmds.push(cmd("session", clone_str_vec(["start --intent <text> [--model <name>] [--workspace <slug>] | end <ss_id> | list | show <ss_id> | append <ss_id> --kind <k> (--body <text> | --file <path>) [--ref <id>]...", "--key", "k"]), "agent sessions and their append-only logs (first-class context; §4.4)"))
     cmds.push(cmd("gc", clone_str_vec(["--dry-run"]), "collect unreachable derived caches and unreferenced content (I5)"))
     let codes = Vec.new<str>()
@@ -390,6 +411,11 @@ fn run_command_in(move root: str, move actor: str, move session0: str, args: [st
             .Some(hit) => hit,
             .None => { let r = cmd_session(root.clone(), actor.clone(), session.clone(), args)?; idem_save(root, actor, "session", args, r)? },
         },
+        "key" => match idem_check(root.clone(), actor.clone(), "key", args)? {
+            .Some(hit) => hit,
+            .None => { let r = cmd_key(root.clone(), actor.clone(), session.clone(), args)?; idem_save(root, actor, "key", args, r)? },
+        },
+        "verify" => cmd_verify(root, args)?,
         "gc" => cmd_gc(root, actor, session.clone(), args)?,
         "cat" => cmd_cat(root, args)?,
         _ => error_json("E_INVALID_ARG", "unknown command", "run: zygo help --json", false),
@@ -722,7 +748,36 @@ fn cmd_evidence(move root: str, move actor: str, move session: str, args: [str])
     if log_ref.starts_with("lg_") && !object_exists(root.clone(), log_ref.clone())? {
         return error_json_objs("E_UNKNOWN_ID", vec1(log_ref), "no such log entry", "append one: zygo session append <ss_id> --kind output --file <path>", false)
     }
-    let ev = Evidence { id: evidence_id(state_id.clone(), check.clone(), verdict.clone(), log_ref.clone()), state_id, check, verdict, log_ref, actor: actor.clone() }
+    // optional signing (§8): --sign <key_id> --key-file <private seed file>
+    let signer = flag(args, "--sign").unwrap_or("")
+    let key_file = flag(args, "--key-file").unwrap_or("")
+    let signature = ""
+    if signer.len() > 0 {
+        if key_file.len() == 0 { return error_json("E_INVALID_ARG", "evidence --sign requires --key-file <path>", "use the file written by: zygo key gen --out <file>", false) }
+        if !signer.starts_with("key_") || !object_exists(root.clone(), signer.clone())? {
+            return error_json_objs("E_UNKNOWN_ID", vec1(signer), "no such key", "run: zygo key list", false)
+        }
+        let k: Key = std.json.decode(get_object(root.clone(), signer.clone())?)?
+        if k.actor != actor {
+            return error_json_objs("E_POLICY_DENIED", vec1(signer.clone()), "key belongs to ${k.actor}, not this actor", "sign with a key of your own actor: zygo key gen --out <file>", false)
+        }
+        let raw = std.sys.Fs.read_text(key_file.clone())?
+        let seed_hex = raw.trim()
+        if seed_hex.len() != 64 || !std.enc.is_lower_hex(seed_hex.clone()) {
+            return error_json("E_INVALID_ARG", "key file must hold a 64-hex ed25519 seed", "use the file written by: zygo key gen --out <file>", false)
+        }
+        let seed = hex32(seed_hex)?
+        if std.enc.hex_str(std.crypto.ed25519_public(seed)) != k.public_key {
+            return error_json_objs("E_POLICY_DENIED", vec1(signer.clone()), "key file does not match the registered public key", "use the matching private key file", false)
+        }
+        let payload = evidence_sign_payload(state_id.clone(), check.clone(), verdict.clone(), log_ref.clone(), actor.clone())
+        let pb = std.bytes.of_str(payload)
+        let sig = std.crypto.ed25519_sign_bytes(seed, pb.view_of())
+        signature = std.enc.hex_str(sig)
+    } else if key_file.len() > 0 {
+        return error_json("E_INVALID_ARG", "--key-file needs --sign <key_id>", "run: zygo help --json", false)
+    }
+    let ev = Evidence { id: evidence_id(state_id.clone(), check.clone(), verdict.clone(), log_ref.clone(), actor.clone(), signer.clone()), state_id, check, verdict, log_ref, actor: actor.clone(), signer, signature }
     let json = std.json.encode(ev)
     put_object(root.clone(), ev.id.clone(), json.clone())?
     append_op(root, actor, session.clone(), "evidence record", clone_str_vec(args), "", json, "evidence record")?
@@ -815,6 +870,78 @@ fn cmd_annotate(move root: str, move actor: str, move session: str, args: [str])
     put_object(root.clone(), an.id.clone(), json.clone())?
     append_op(root, actor, session.clone(), "annotate", clone_str_vec(args), "", json, "annotate")?
     std.json.encode(AnnotationOut { version: WIRE, annotation: an })
+}
+
+// 64 lowercase hex -> 32 bytes (ed25519 keys / signatures)
+fn hex32(s: str) -> [u8; 32] fails { std.Malformed } {
+    let out: [u8; 32] = [0u8; 32]
+    let _ = std.enc.hex_decode(s, mut out)?
+    out
+}
+
+// key gen writes the private seed ONLY to --out; the repo stores the public key.
+fn cmd_key(move root: str, move actor: str, move session: str, args: [str]) -> str needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.json.Bad, std.Malformed, std.os.Errno } {
+    let usage = "usage: zygo key gen --out <file> | key list"
+    if args.len() < 2 { return error_json("E_INVALID_ARG", usage, "run: zygo help --json", false) }
+    match args[1] {
+        "gen" => {
+            let out = flag(args, "--out").unwrap_or("")
+            if out.len() == 0 { return error_json("E_INVALID_ARG", "key gen requires --out <file> for the private key", usage, false) }
+            if std.sys.Fs.exists(out.clone())? {
+                return error_json_objs("E_INVALID_ARG", vec1(out.clone()), "key file already exists", "choose a new path for the private key", false)
+            }
+            let seed = std.crypto.ed25519_keygen()?
+            let pk_hex = std.enc.hex_str(std.crypto.ed25519_public(seed))
+            let kid = key_id(actor.clone(), pk_hex.clone())
+            let key = Key { id: kid.clone(), actor: actor.clone(), public_key: pk_hex, created_ns: std.perf.now_ns() }
+            let json = std.json.encode(key)
+            put_object(root.clone(), kid.clone(), json.clone())?
+            std.sys.Fs.write_atomic(out.clone(), std.bytes.of_str("${std.enc.hex_str(seed)}\n"))?
+            append_op(root, actor, session.clone(), "key gen", clone_str_vec(args), "", json, "key gen")?
+            std.json.encode(KeyOut { version: WIRE, key, out })
+        }
+        "list" => {
+            let keys = Vec.new<Key>()
+            for kid in list_ids(root.clone(), "key_")?.view_of() {
+                let k: Key = std.json.decode(get_object(root.clone(), kid.clone())?)?
+                keys.push(k)
+            }
+            std.json.encode(KeyListOut { version: WIRE, keys })
+        }
+        _ => error_json("E_INVALID_ARG", usage, "run: zygo help --json", false),
+    }
+}
+
+// verify an evidence signature against the signer's registered key (§8).
+fn cmd_verify(root: str, args: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    let usage = "usage: zygo verify evidence <ev_id>"
+    if args.len() < 3 || args[1] != "evidence" { return error_json("E_INVALID_ARG", usage, "run: zygo help --json", false) }
+    let id = args[2].clone()
+    if !id.starts_with("ev_") || !object_exists(root.clone(), id.clone())? {
+        return error_json_objs("E_UNKNOWN_ID", vec1(id), "no such evidence", "run: zygo query evidence <st_id>", false)
+    }
+    let ev: Evidence = std.json.decode(get_object(root.clone(), id.clone())?)?
+    if ev.signer.len() == 0 || ev.signature.len() == 0 {
+        return std.json.encode(VerifyOut { version: WIRE, id, kind: "evidence", signed: false, valid: false, actor: ev.actor, signer: ev.signer, reason: "unsigned" })
+    }
+    if !object_exists(root.clone(), ev.signer.clone())? {
+        return std.json.encode(VerifyOut { version: WIRE, id, kind: "evidence", signed: true, valid: false, actor: ev.actor, signer: ev.signer, reason: "unknown signer key" })
+    }
+    let k: Key = std.json.decode(get_object(root.clone(), ev.signer.clone())?)?
+    if k.actor != ev.actor {
+        return std.json.encode(VerifyOut { version: WIRE, id, kind: "evidence", signed: true, valid: false, actor: ev.actor, signer: ev.signer, reason: "signer key belongs to another actor" })
+    }
+    if ev.signature.len() != 128 || !std.enc.is_lower_hex(ev.signature.clone()) || k.public_key.len() != 64 || !std.enc.is_lower_hex(k.public_key.clone()) {
+        return std.json.encode(VerifyOut { version: WIRE, id, kind: "evidence", signed: true, valid: false, actor: ev.actor, signer: ev.signer, reason: "malformed key or signature" })
+    }
+    let pk = hex32(k.public_key.clone())?
+    let payload = evidence_sign_payload(ev.state_id.clone(), ev.check.clone(), ev.verdict.clone(), ev.log_ref.clone(), ev.actor.clone())
+    let pb = std.bytes.of_str(payload)
+    let sig_vec = std.enc.hex_decode_vec(ev.signature.clone())?
+    let chk = std.crypto.ed25519_verify_bytes(pk, pb.view_of(), sig_vec.view_of())
+    let ok = chk == .Valid
+    let reason = if ok { "" } else { "signature does not match" }
+    std.json.encode(VerifyOut { version: WIRE, id, kind: "evidence", signed: true, valid: ok, actor: ev.actor, signer: ev.signer, reason })
 }
 
 // policy: roles read < write < land < admin, grants, protected paths (C12, §8).

@@ -75,6 +75,10 @@ Logs are append-only (undo supersedes), `--file` payloads go to the content
 store (`content_id`), and `zygo evidence record ... --log <lg_id>` can cite a
 log entry as the output a verdict came from.
 
+Evidence can be signed (optional): `zygo key gen --out <file>` (private seed
+stays in `<file>`), then `zygo evidence record ... --sign <key_id> --key-file
+<file>`. Check it with `zygo verify evidence <ev_id>` (`signed`, `valid`).
+
 ## Never
 
 - Never `git`/`jj` anything. Never push. Landing is the integrator's:

@@ -54,17 +54,16 @@ pub fn repo_exists(root: str) -> bool needs { std.sys.Fs } fails { std.sys.IoErr
 
 pub fn read_meta(root: str) -> RepoMeta needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let meta: RepoMeta = std.json.decode(std.sys.Fs.read_text(std.path.join(sdir(root), "repo.json"))?)?
-    // reconcile: an op file is written atomically before repo.json; if a crash
-    // landed between the two, the op file is newer than the recorded head.
-    let max_seq: u64 = 0u64
-    for e in std.sys.Fs.list(pdir(root))? {
-        if !e.name.ends_with(".json") { continue }
-        let stem = e.name.replace(".json", "")
-        let n: u64 = try { std.num.parse_u64(stem)? } catch { _ => 0u64 }
-        if n > max_seq { max_seq = n }
+    // reconcile: an op file (seq = head+1) is written atomically before
+    // repo.json; if a crash landed between the two, the op file is newer than
+    // the recorded head. Op seqs are dense, so checking head+1, head+2, ... is
+    // enough and costs one stat per command instead of a directory listing.
+    let head = meta.head
+    while std.sys.Fs.exists(std.path.join(pdir(root), "${head + 1}.json"))? {
+        head += 1
     }
-    if max_seq > meta.head {
-        return RepoMeta { version: meta.version, landed: clone_str_vec(meta.landed.view_of()), head: max_seq }
+    if head > meta.head {
+        return RepoMeta { version: meta.version, landed: clone_str_vec(meta.landed.view_of()), head }
     }
     meta
 }

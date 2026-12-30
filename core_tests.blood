@@ -168,3 +168,20 @@ test "log ids are deterministic and keyed by session, seq, kind, body, content" 
     assert log_id("ss_1", 1u64, "note", "other", "") != a
     assert log_id("ss_1", 1u64, "note", "hello", "cid") != a
 }
+
+
+test "key and evidence signature ids are deterministic and keyed" {
+    let k1 = key_id("agent:a", "aa")
+    let k2 = key_id("agent:a", "aa")
+    assert k1 == k2
+    assert k1.starts_with("key_")
+    assert key_id("agent:b", "aa") != k1
+    assert key_id("agent:a", "bb") != k1
+    let p1 = evidence_sign_payload("st_x", "tests", "pass", "log://1", "agent:a")
+    let p2 = evidence_sign_payload("st_x", "tests", "pass", "log://1", "agent:a")
+    assert p1 == p2
+    assert evidence_sign_payload("st_x", "tests", "fail", "log://1", "agent:a") != p1
+    assert evidence_sign_payload("st_x", "tests", "pass", "log://1", "agent:b") != p1
+    assert evidence_id("st_x", "tests", "pass", "log://1", "agent:a", "") != evidence_id("st_x", "tests", "pass", "log://1", "agent:a", "key_1")
+    assert evidence_id("st_x", "tests", "pass", "log://1", "agent:a", "") != evidence_id("st_x", "tests", "pass", "log://1", "agent:b", "")
+}

@@ -1,9 +1,10 @@
 ok   run-zygo.sh          PASS  zy/z12.sh  PASS
 ok   delivery.sh        PASS
 ok   context.sh         PASS
+ok   signing.sh         PASS
 ok   zygod.sh           PASS
 ok   gc.sh              PASS
 ok   model.sh           model PASS seed=42 steps=70 changes=19 landed=5 ops=65
 ok   fault.sh           PASS
 ok   parallel.sh        PASS
-ok   examples.sh        all 10 examples PASS (repo: /tmp/zygo-examples.HHY2Fp)
+ok   examples.sh        all 10 examples PASS (repo: /tmp/zygo-examples.fyNB08)

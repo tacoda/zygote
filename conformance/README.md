@@ -40,6 +40,8 @@ over HTTP. Prints `PASS` or `FAIL: reason`.
 | `conformance/parallel.sh` | 100 agents on one repo at once (200 ops), all succeed and are logged under their own actor |
 | `conformance/gc.sh` | GC by reachability: unreferenced state caches and orphan content collected; everything reachable (and op history) kept |
 | `conformance/context.sh` | Sessions and logs as first-class context: start/end/list/show/append, op `session` attribution (env, flag, zygod header), `query logs` filters, `evidence --log lg_...`, undo tombstones/supersedes, GC keeps context |
-| `bench/zygo-scale.sh [N] [C]` | Creation rate, read/join latency medians on N changes, and C concurrent agents (`bench/last-run-zygo.txt`) |
+| `conformance/signing.sh` | Optional ed25519 evidence signing: `key gen` (private seed only in `--out`), `--sign`/`--key-file`, `verify evidence`, actor and key-file binding, tamper detection, GC keeps keys |
+| `bench/zygo-scale.sh [N] [C] [P]` | Creation rate, read/join latency medians on N changes, and C concurrent agents (`bench/last-run-zygo.txt`, `bench/last-run-zygo-10k.txt`) |
+| `bench/storage-vs-git.sh [V]` | Same history in git and Zygo; compares on-disk size (`bench/last-run-storage-vs-git.txt`) |
 
 `SEED`/`STEPS` tune `model.sh`; `N` tunes `parallel.sh`.

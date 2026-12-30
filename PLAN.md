@@ -35,6 +35,34 @@ the user; `zygod` (local-only) is here and smoke-tested. Phase 7 is deferred by
 decision. Known limitation: Blood std has no TLS; `zygod` is local-only until
 transport security is added.
 
+### Remaining in this repo (as of 2026-12-30, after signing + scale)
+
+| Item | Where | Status |
+|---|---|---|
+| Scale to 10k changes: creation, read/join latency at 10k, repository-size target | §9, `bench/zygo-scale.sh` | **measured** — envelope defined in §9; read paths are linear and `query unlanded` is quadratic in changes per path (open items below) |
+| Optional signing of evidence by key (ed25519) + `zygo verify` | §8 | **met** — `conformance/signing.sh` PASS |
+| Storage overhead vs git (target ≤ 2× at rest) | §9, `bench/storage-vs-git.sh` | **measured — target missed** (23× vs git packed, 3.9× vs git loose); layout work is the next open item below |
+
+**Open hardening items (next, not blocking v1):**
+
+1. **Storage layout.** One file per object costs a 4 KB block each, and the op
+   log stores full before/after JSON (~1.4 KB per op — the largest raw
+   share). Measured 23× git packed / 3.9× git loose on the 200-version
+   benchmark (`bench/last-run-storage-vs-git.txt`). Next: pack contents and
+   objects into append-only pack files with an index, and pack/compress the
+   op log.
+2. **Read-path scale.** `status`, `log`, and `query unlanded` are linear in
+   repo history (10k changes: status 1.1 s, log 4.0 s) and `query unlanded`
+   is quadratic in changes touching one path (11.5 s at 10k changes — the join
+   materialises one conflict id per disagreeing pair). Next: indexed
+   summaries / pagination for reads, and a non-quadratic conflict
+   representation for many-way disagreements (Phase 7 commutation is the
+   long-term answer).
+
+Out of this repo: Phase 5/6 Kiln work (adapter, import, git bridge, UI) —
+user does that in the Kiln repo; `zygod` is here and local-only. Deferred by
+decision: Phase 7 commutation, TLS/auth for `zygod`, WASM build.
+
 Working loop per change: edit in Blood → `blood check && blood test` →
 `blood build -o zygo` + `blood build zygote.zygod.main -o zygod` → `bash
 conformance/run-all.sh` (12 acceptance tests + delivery + zygod + gc + model +
@@ -309,7 +337,9 @@ Each phase has a gate. Do not start the next until the gate passes.
 
 **Gate A:** baseline is operational — repo live on GitHub (`tacoda/zygote`),
 fence + op log + undo verified by the conformance suite. The 20+
-concurrent-session exercise is ongoing; tracked with the Phase 8 scale work.
+concurrent-session exercise is covered on the engine by
+`conformance/parallel.sh` (100 concurrent agents, 200 ops, nothing lost); the
+jj baseline itself stays the Phase-0 stand-in.
 
 ### Phase 1 — Spec and conformance suite (3 weeks)
 
@@ -494,6 +524,17 @@ change identity stays a research item for later.
 - [x] **Versioned CLI contract:** wire `v1` everywhere; `version --json` first;
       `help --json` lists every command, argument (including `--key`), and
       error code; fuzz test drives random argument vectors through dispatch
+- [x] **Optional signing (evidence by key):** `key gen` (ed25519; private seed
+      only in `--out`), `evidence record --sign <key_id> --key-file <file>`,
+      `verify evidence <ev_id>`; actor/key-file binding and tamper detection;
+      `conformance/signing.sh`
+- [x] **Scale to 10k changes:** creation 7.26 ms/change, join of a set 16.5 ms,
+      100 agents concurrent on a 10k repo (2.50 s, 20200 ops); `read_meta` O(1)
+      reconciliation; envelope and gaps recorded in §9 and §0
+- [ ] **Storage layout (open):** pack contents/objects + pack/compress the op
+      log to reach ≤ 2× vs git at rest (measured 23× packed / 3.9× loose)
+- [ ] **Read-path scale (open):** indexed/paginated reads, non-quadratic
+      conflict set for many-way disagreements
 
 ---
 
@@ -530,7 +571,15 @@ A VCS must be verified like a compiler, not like a feature.
   delete one. Actor identity comes from auth.
 - **Protected paths.** Workflow config, tests, CI definitions, policy files are
   not writable by a change.
-- **Signing (optional).** Signed states and evidence by key.
+- **Signing (optional) — evidence by key (ed25519).** `zygo key gen --out
+  <file>` registers the actor's public key (`key_...`) and writes the private
+  seed only to `<file>`; `evidence record ... --sign <key_id> --key-file
+  <file>` signs `evidence_sign_payload(state, check, verdict, log_ref, actor)`;
+  `zygo verify evidence <ev_id>` checks the signature against the signer's
+  registered key and its actor binding (unsigned evidence answers
+  `signed:false`). Covered by `conformance/signing.sh`. Signing a state or a
+  landing separately is not built: state ids are content-derived and landings
+  are attributed in the op log.
 - **The operation log is the audit trail.** Append-only; every mutation names
   actor, command, time, reason.
 
@@ -538,13 +587,20 @@ A VCS must be verified like a compiler, not like a feature.
 
 ## 9. Scale and performance targets
 
-| Metric | Target | jj baseline (2026-12-30, `bench/jj-baseline.sh 50 5`, 50-change repo) | zygo (2026-12-30, `bench/zygo-scale.sh 200 50`, 200 changes + 50 agents, `bench/last-run-zygo.txt`) |
-|---|---|---|---|
-| common commands (status, diff, log, describe) | < 50 ms p99 locally | status 13 ms, diff 15 ms, log 18 ms, op log 19 ms median — inside target | status 6.6 ms, diff 3.0 ms, log 10.0 ms, query unlanded 9.0 ms median (max 10.4 ms) — inside target |
-| join of two states | < 200 ms p99 for repos up to 100k changes | not benched | join of 8 changes 3.1 ms median at 200 changes; 100k not benched |
-| concurrent agents per repo | 100 with no lock contention | store lock serializes mutations (z06 passes); 100-agent run was pending | 100 agents concurrent new+put PASS (`conformance/parallel.sh`: 200 ops, dense seqs, every actor distinct); 50-agent bench: 100 ops in 0.11 s |
-| repository size | define the largest repo to support (Kiln monorepo?) | open | 200-change run measured; 100k open |
-| storage overhead vs git | ≤ 2× at rest | open | open |
+| Metric | Target | jj baseline (`bench/jj-baseline.sh 50 5`, 50-change repo) | zygo 200 changes + 50 agents (`bench/last-run-zygo.txt`) | zygo 10k changes + 100 agents (`bench/last-run-zygo-10k.txt`) |
+|---|---|---|---|---|
+| creation rate | — | — | 6.6 ms/change (new+put) | 7.26 ms/change (new+put); 10k changes in 72.6 s |
+| common commands | < 50 ms p99 locally | status 13, diff 15, log 18, op log 19 ms median — inside target | status 6.8, diff 2.8, log 10.3, query unlanded 9.0 ms median — inside target | status 1104 ms, log 4036 ms, query unlanded 11487 ms, diff 50 ms median — **linear in history; not inside 50 ms at 10k** |
+| join of a set of changes | < 200 ms p99 for repos up to 100k changes | not benched | join of 2 or 8 changes 3.1 ms median | join of 2 or 8 changes 16.5 ms median — inside target; join of all 10k unlanded changes is 11.5 s (quadratic in changes per path) |
+| concurrent agents per repo | 100 with no lock contention | store lock serializes mutations | 50 agents × 2 ops in 0.11 s; `conformance/parallel.sh` 100 agents PASS | 100 agents × 2 ops in 2.50 s, all succeeded (20200 ops) |
+| repository size | v1 envelope: interactive reads (< 50 ms) up to ~200–500 changes; 10k changes supported (creation 7 ms/change, join 17 ms) with linear reads; 100k changes out of v1 scope | — | — | measured above; 10k-change repo `.zygote` = 162 MB on disk |
+| storage overhead vs git | ≤ 2× at rest | — | 23.3× git packed (412 KB) / 3.9× git loose (2448 KB) on 200 versions × 5 file writes — **target missed** (`bench/last-run-storage-vs-git.txt`); raw bytes ≈ 6× git packed | — |
+
+Notes. The 10k run uses the O(1) `read_meta` reconciliation (one stat per
+command instead of listing the op directory); without it creation was
+25 ms/change. `query unlanded` at 10k materialises one conflict id per
+disagreeing pair (all 10k changes wrote a differing file), which is the
+quadratic part — see the open hardening items in §0.
 
 ## 10. Risks
 
@@ -562,13 +618,30 @@ A VCS must be verified like a compiler, not like a feature.
 
 ## 11. Open questions
 
+**Resolved (2026-12-30):**
+
+- *One store for many repos or one per repo?* — **one `.zygote/` per repo**
+  (§4.3). It matches Kiln's per-repo directories and keeps one store one
+  lock.
+- *Who is the single writer of the landed set?* — the actor holding the
+  `land` role. Locally that is the serialized integrator (docs/jj-workflow.md);
+  in server mode Kiln's landing controller acts as that actor; the policy gate
+  refuses anyone else (`E_POLICY_DENIED`).
+- *Do we need non-code isolation (services, DBs, ports)?* — **no**, out of
+  scope; that belongs to the orchestrator, not the VCS.
+- *Who may define policy?* — the `admin` role (`policy set`); the default
+  policy is `admin` (unrestricted local mode), and a policy file can grant
+  `admin` explicitly.
+- *WASM build / FFI embedding?* — **not now**: ship native `zygo` and `zygod`;
+  Kiln reaches the core over HTTP/JSON via `zygod`. No FFI embedding, no WASM
+  target in v1.
+- *Does any external tool need to clone a Zygote repo directly?* — **no**;
+  external consumers go through the git bridge export (Kiln-side).
+
+**Still open (Kiln-side, user):**
+
 - Import: full git history as changes, or trunk tip + open work only?
-- One store for many repos or one per repo? (Kiln already has per-repo dirs)
-- Who is the single writer of the landed set: Kiln's landing controller, a bot?
-- Do we need non-code isolation (services, DBs, ports)? Not this system.
-- Who may define policy (Kiln roles)?
-- Blood compiles to native and WASM — ship native `zygo`/`zygod`; is a WASM build wanted (e.g. in-browser Kiln UI)? Kiln stays Rust, so integration is HTTP/JSON via `zygod` — is FFI embedding ever needed?
-- Does any external tool need to clone a Zygote repo directly (beyond the bridge)?
+- Exact shape of the Kiln-side git bridge and dual-write window.
 
 ---
 
@@ -581,11 +654,13 @@ No server, no UI. A conformance suite it passes.
 
 **v1 status (2026-12-30): shipped.** All of the above are implemented and
 landed; `conformance/run-zygo.sh` scores 12/12, `agent/examples.sh` 10/10,
-`conformance/delivery.sh` PASS, `conformance/zygod.sh` PASS, `blood test` 13
-passed (property + fuzz + policy tests). Gate D met (`agent/blind-run.md`),
+`conformance/delivery.sh` PASS, `conformance/context.sh` PASS,
+`conformance/zygod.sh` PASS, `blood test` 16 passed (property + fuzz + policy +
+session + signing tests). Gate D met (`agent/blind-run.md`),
 Phase 4 complete (`landed-trace`, conflict items, annotations, policy/ACL,
-structured intent), Phase 8 hardening closed (fault injection, GC by
-reachability, 100-agent concurrency, scale bench, migration policy). Phase 7
+structured intent), context first-class (sessions and logs), Phase 8 hardening
+closed (fault injection, GC by reachability, 100-agent concurrency, scale
+bench, migration policy). Phase 7
 (commutation) is deferred by decision (see above). Kiln integration lives in
 the Kiln repo.
 

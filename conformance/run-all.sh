@@ -5,7 +5,7 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 fail=0
-for s in run-zygo.sh delivery.sh context.sh zygod.sh gc.sh model.sh fault.sh parallel.sh; do
+for s in run-zygo.sh delivery.sh context.sh signing.sh zygod.sh gc.sh model.sh fault.sh parallel.sh; do
   out=$(bash "$HERE/$s" 2>&1); rc=$?
   if [ "$rc" -eq 0 ]; then
     printf 'ok   %-18s %s\n' "$s" "$(printf '%s' "$out" | tail -1)"

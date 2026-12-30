@@ -71,12 +71,22 @@ pub struct Candidate {
 
 @derive(std.Json)
 pub struct Evidence {
-    id: str          // ev_ + 12 hex, blake3(state_id, check, verdict, log_ref)
+    id: str          // ev_ + 12 hex, blake3(state_id, check, verdict, log_ref, actor, signer)
     state_id: str    // valid only for this state (C4, MODEL.md §1)
     check: str
     verdict: str     // "pass" | "fail"
     log_ref: str
     actor: str
+    signer: str = ""     // key_ id when signed (optional, §8)
+    signature: str = ""  // 128 hex ed25519 signature over evidence_sign_payload
+}
+
+@derive(std.Json)
+pub struct Key {
+    id: str              // key_ + 12 hex = blake3(actor, public_key)
+    actor: str
+    public_key: str      // 64 hex (ed25519 public key)
+    created_ns: u64 = 0
 }
 
 @derive(std.Json)
@@ -193,9 +203,19 @@ pub fn candidate_id(move base: str, move changes: [str]) -> str {
     "cd_${std.enc.hex_str(std.hash.blake3(std.bytes.of_str(payload))[0..6])}"
 }
 
-pub fn evidence_id(move state_id: str, move check: str, move verdict: str, move log_ref: str) -> str {
-    let payload = "ev|${enc_str(state_id)}|${enc_str(check)}|${enc_str(verdict)}|${enc_str(log_ref)}"
+pub fn evidence_id(move state_id: str, move check: str, move verdict: str, move log_ref: str, move actor: str, move signer: str) -> str {
+    let payload = "ev|${enc_str(state_id)}|${enc_str(check)}|${enc_str(verdict)}|${enc_str(log_ref)}|${enc_str(actor)}|${enc_str(signer)}"
     "ev_${std.enc.hex_str(std.hash.blake3(std.bytes.of_str(payload))[0..6])}"
+}
+
+pub fn key_id(move actor: str, move public_key: str) -> str {
+    let payload = "key|${enc_str(actor)}|${enc_str(public_key)}"
+    "key_${std.enc.hex_str(std.hash.blake3(std.bytes.of_str(payload))[0..6])}"
+}
+
+// canonical message an evidence signature covers (actor-bound; §8)
+pub fn evidence_sign_payload(move state_id: str, move check: str, move verdict: str, move log_ref: str, move actor: str) -> str {
+    "evsig|${enc_str(state_id)}|${enc_str(check)}|${enc_str(verdict)}|${enc_str(log_ref)}|${enc_str(actor)}"
 }
 
 pub fn annotation_id(move change: str, move content_id: str, move body: str, move actor: str) -> str {
@@ -235,6 +255,8 @@ pub fn command_role(args: [str]) -> str {
         "version" | "help" | "status" | "log" | "query" | "diff" | "cat" | "join" => "read",
         "conflict" => if args.len() > 1 && args[1] == "list" { "read" } else { "write" },
         "session" => if args.len() > 1 && (args[1] == "list" || args[1] == "show") { "read" } else { "write" },
+        "key" => if args.len() > 1 && args[1] == "list" { "read" } else { "write" },
+        "verify" => "read",
         "workspace" => if args.len() > 1 && args[1] == "list" { "read" } else { "write" },
         _ => "write",
     }

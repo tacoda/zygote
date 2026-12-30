@@ -68,6 +68,11 @@ JSON field uses these plain names.
     `zygo evidence record <st_id> ... --log <lg_id>` links a verdict to the
     captured output it came from. `zygo session end <ss_id>` closes a
     session.
+13. **Optional signing.** `zygo key gen --out <file>` registers an ed25519
+    public key for your actor and writes the private seed only to `<file>`.
+    `zygo evidence record ... --sign <key_id> --key-file <file>` signs the
+    verdict; `zygo verify evidence <ev_id>` checks it (`signed`, `valid`,
+    `reason`). Unsigned evidence is still allowed.
 
 ## The one query you will use most
 

@@ -1,0 +1,4 @@
+history: 200 versions x 5 file writes over 20 files, ~546 KB of text
+  git  loose 2448 KB, packed 412 KB
+  zygo       9608 KB  (200 objects, 1000 contents)
+  ratio vs git packed: 23.32x  (target <= 2x)

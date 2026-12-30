@@ -27,6 +27,8 @@ candidate · evidence · landing · operation · actor.
 | policy | `policy` (singleton object) | — | grants actor → role (read < write < land < admin), protected path prefixes; absent = default admin (unrestricted local mode) |
 | session | `ss_` + 16 hex (random) | first 8 | first-class context: an agent working period — actor, model, intent, workspace, started_ns, ended_ns (0 = open), abandoned (undo tombstone) |
 | log | `lg_` + 12 hex = blake3(session, seq, kind, body, content_id) | first 8 | append-only context owned by a session: kind (`note`, `plan`, `summary`, `output`, `transcript`, `command`, ...), inline body or `content_id` (content store, `--file`), refs, actor, time_ns, superseded (undo) |
+| key | `key_` + 12 hex = blake3(actor, public_key) | first 8 | ed25519 signing key: actor, public_key (64 hex), created_ns. `key gen --out <file>` writes the private seed only to `<file>`, never into the repo |
+| evidence signature | `signer`, `signature` fields on `evidence` | — | optional (§8): `evidence record ... --sign <key_id> --key-file <file>` signs `evidence_sign_payload`; `zygo verify evidence <ev_id>` checks it against the signer's registered key and actor |
 
 **Context is first-class.** Sessions and their logs are stored objects with
 ids, not side files. Every operation carries a `session` field (blank when
@@ -54,6 +56,8 @@ safe (C4). Every call names its actor (C12). No editor, pager, prompt, TTY.
 | `policy show/set` | grants, default role, protected prefixes | writes the singleton policy; enforced at dispatch before the command runs (C12) |
 | `session start/end/list/show/append` | intent, model?, workspace?; ss_id; kind, body or file, refs | opens/closes a session, appends an append-only log entry (inline or in the content store), reads sessions |
 | `query logs` | ss_id, kind?, ref? | the session's log entries in seq order |
+| `key gen/list` | `--out <file>` | creates an ed25519 key (public key in the repo, private seed only in the named file); lists keys |
+| `verify evidence` | ev_id | verifies a signature against the signer's registered key and actor; unsigned evidence answers `signed:false` |
 | `land` | candidate, evidence | integrator only; appends to landed set (O9) |
 | `undo` | op? | reverses via the operation log (O3); never destructive |
 | `workspace add/remove` | workspace, rev, lease | disposable views per agent (C1) |
