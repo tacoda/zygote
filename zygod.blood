@@ -1,0 +1,155 @@
+namespace zygote.zygod
+
+// ============================================================================
+// zygod.blood — the HTTP/JSON service (PLAN.md §5). Local-only v0: wrap the
+// same command surface as the CLI in one process, one repo root.
+//
+//   GET  /v1/version                -> {"name","version","wire"} (C8)
+//   POST /v1/exec  {"args": [...]}  -> the command's JSON result, exactly as
+//                                      `zygo <args>` prints it (C3, C11)
+//
+// Actor (C12): never read from the request body or path. With ZYGOD_AUTH=<file>
+// (JSON {"tokens":[{"token","actor"}]}) an Authorization: Bearer <token>
+// header selects the actor; without it (loopback dev mode) the actor is
+// ZYGOD_ACTOR (default agent:http). TLS and real auth are deferred (PLAN §6).
+// ============================================================================
+
+@derive(std.Json)
+pub struct AuthToken {
+    token: str
+    actor: str
+}
+
+@derive(std.Json)
+pub struct AuthTable {
+    tokens: Vec<AuthToken> = []
+}
+
+@derive(std.Json)
+pub struct ExecReq {
+    args: Vec<str> = []
+}
+
+pub enum ActorPick {
+    Ok { actor: str }
+    Denied
+}
+
+fn header(text: str, name: str) -> str {
+    for line in text.split("\r\n") {
+        if line.len() == 0 { return "" }
+        if line.starts_with(name.clone()) {
+            return line.replace(name.clone(), "").trim()
+        }
+    }
+    ""
+}
+
+fn content_length(text: str) -> u64 {
+    let v = header(text.clone(), "Content-Length:")
+    let v = if v.len() == 0 { header(text, "content-length:") } else { v }
+    try { std.num.parse_u64(v)? } catch { _ => 0u64 }
+}
+
+fn body_of(text: str) -> str {
+    let parts = text.split("\r\n\r\n")
+    if parts.len() >= 2 { return parts.get_cloned(1).unwrap_or("").clone() }
+    ""
+}
+
+fn read_request(client: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let buf = std.bytes.Bytes.with_capacity(8192)
+    let seen = 0u64
+    while seen < 1048576 {
+        let n = std.sys.Net.recv_upto(client, mut buf, 8192)?
+        let text = try { buf.to_str()? } catch { _ => "" }
+        if text.contains("\r\n\r\n") {
+            let cl = content_length(text.clone())
+            if body_of(text.clone()).len() >= cl { return text }
+        }
+        if n == 0 { return text }
+        seen += n
+    }
+    try { buf.to_str()? } catch { _ => "" }
+}
+
+fn bearer(head: str) -> str {
+    let h = header(head, "Authorization:")
+    if h.starts_with("Bearer ") { return h.replace("Bearer ", "").trim() }
+    ""
+}
+
+fn pick_actor(head: str, auth: AuthTable, dev_actor: str) -> ActorPick {
+    if auth.tokens.len() == 0 { return .Ok { actor: dev_actor.clone() } }
+    let tok = bearer(head)
+    for t in auth.tokens.view_of() {
+        if tok.len() > 0 && t.token == tok { return .Ok { actor: t.actor.clone() } }
+    }
+    .Denied
+}
+
+fn decode_exec(body: str) -> Option<ExecReq> {
+    let res = try {
+        let x: ExecReq = std.json.decode(body.clone())?
+        x
+    }
+    res.ok()
+}
+
+fn send_json(client: std.os.Fd, status: str, body: str) -> () needs { std.sys.Net } fails { std.sys.IoError } {
+    let resp = "HTTP/1.1 ${status}\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n$body"
+    std.sys.Net.send(client, std.bytes.of_str(resp))?
+}
+
+fn handle_conn(move client: std.os.Fd, repo: str, dev_actor: str, auth: AuthTable) -> ()
+    needs { std.sys.Fs, std.sys.Net, std.sys.Random } fails { std.sys.IoError } {
+    defer std.sys.Net.close_quiet(move client)
+    let text = read_request(client)?
+    let req_line = text.split("\r\n").get_cloned(0).unwrap_or("")
+    let rl = req_line.split(" ")
+    let method = rl.get_cloned(0).unwrap_or("")
+    let path = rl.get_cloned(1).unwrap_or("")
+    if method == "GET" && path == "/v1/version" {
+        send_json(client, "200 OK", zygote.version_json())?
+        return
+    }
+    if method == "POST" && path == "/v1/exec" {
+        match pick_actor(text.clone(), auth, dev_actor) {
+            .Denied => {
+                send_json(client, "401 Unauthorized", zygote.error_json("E_POLICY_DENIED", "missing or unknown bearer token", "send Authorization: Bearer <token>", false))?
+                return
+            }
+            .Ok { actor } => {
+                match decode_exec(body_of(text)) {
+                    .None => send_json(client, "400 Bad Request", zygote.error_json("E_INVALID_ARG", "body must be {\"args\": [...]}", "POST /v1/exec with {\"args\": [\"status\"]}", false))?,
+                    .Some(req) => send_json(client, "200 OK", zygote.dispatch_in(repo.clone(), actor, req.args))?,
+                }
+                return
+            }
+        }
+    }
+    send_json(client, "404 Not Found", zygote.error_json("E_INVALID_ARG", "unknown route", "GET /v1/version or POST /v1/exec", false))?
+}
+
+fn load_auth(path: str) -> AuthTable needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let t: AuthTable = std.json.decode(std.sys.Fs.read_text(path)?)?
+    t
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let port_s = std.sys.Env.var("ZYGOD_PORT").unwrap_or("8787")
+        let port_n = try { std.num.parse_u64(port_s)? } catch { _ => 8787u64 }
+        let repo = std.sys.Env.var("ZYGOD_REPO").unwrap_or(".")
+        let dev_actor = std.sys.Env.var("ZYGOD_ACTOR").unwrap_or("agent:http")
+        let auth_path = std.sys.Env.var("ZYGOD_AUTH").unwrap_or("")
+        let auth = if auth_path.len() > 0 { try { load_auth(auth_path.clone())? } catch { _ => AuthTable {} } } else { AuthTable {} }
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(port_n.to_u16()), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        std.sys.Stdio.write_out(std.bytes.of_str("zygod listening on http://127.0.0.1:${port_n} repo=$repo\n"))?
+        while true {
+            let client = std.sys.Net.accept(listener)?
+            let _ = try handle_conn(move client, repo.clone(), dev_actor.clone(), auth)
+        }
+    }
+}

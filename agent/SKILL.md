@@ -16,6 +16,8 @@ actor. Everything is JSON; every error is structured
 
 ## Always
 
+0. Commands answer JSON, including refusals: a refused command prints
+   `{"code": ...}` and exits 0. Branch on `code`, not on the exit status.
 1. `zygo version --json` — first call; check `wire` is `v1`.
 2. `zygo help --json` — the full command/error list.
 3. Name the actor: `export ZYGO_ACTOR="agent:<your-id>"`; repo via
@@ -49,7 +51,9 @@ anchor is (change, content id), never a line); read with
 When a policy object exists, `land` needs the `land` role and protected path
 prefixes need `admin`; otherwise the answer is `E_POLICY_DENIED`. Inspect with
 `zygo policy show`. After a landing, `zygo query landed-trace <cd_id|change>`
-shows the tested set, evidence, and who landed it.
+shows the tested set, evidence, and who landed it. `zygo query candidates`
+lists candidates with their `landed` flag; a change landed inside a candidate
+is landed for `unlanded`, the fence, and `landed-trace`.
 
 ## Never
 

@@ -15,7 +15,8 @@ evidence · landing · operation · actor**.
    `"version": "v1"`. Every error is structured:
    `{ "code", "objects": [...], "message", "hint", "retryable" }`.
    Error codes: `E_IMMUTABLE`, `E_UNKNOWN_ID`, `E_POLICY_DENIED`,
-   `E_INVALID_ARG`, `E_STALE_STATE`.
+   `E_INVALID_ARG`, `E_STALE_STATE`. A refused command is still a JSON answer
+   and the process exits 0 — branch on `code`, never on the exit status.
 2. **First call is `zygo version --json`.** Then `zygo help --json`.
 3. **Explicit arguments only.** No ambient state, no "current branch". The
    repo is `ZYGO_REPO` (default `.`), the actor is `ZYGO_ACTOR` (default
@@ -36,9 +37,12 @@ evidence · landing · operation · actor**.
 7. **Undo is safe.** `zygo undo [op_seq]` reverses via the operation log and
    never destroys content (tombstones/supersede only).
 8. **Inspect everything.** `zygo status`, `zygo log`, `zygo query unlanded`,
-   `zygo query change <id>`, `zygo query state <st_id>`, `zygo diff <a> <b>`,
-   `zygo conflict list`, `zygo query annotations <change>`, `zygo policy show`,
-   `zygo query landed-trace <cd_id|change>`.
+   `zygo query candidates`, `zygo query change <id>`, `zygo query state <st_id>`,
+   `zygo diff <a> <b>`, `zygo conflict list`,
+   `zygo query annotations <change>`, `zygo policy show`,
+   `zygo query landed-trace <cd_id|change>`. A change landed as part of a
+   landed candidate counts as landed (fenced, absent from `unlanded`, and
+   `landed-trace <change>` resolves its candidate).
 9. **Intents are structured.** `new`/`describe` take `--message`/`--intent`
    (summary, mandatory), `--why` and repeatable `--ref`; all of them stay on
    the change object.
@@ -74,6 +78,9 @@ zygo query unlanded                                  # what is not landed, what 
 # conflicts as work items: zygo conflict list | assign | close
 # annotate content:        zygo annotate "$C" path --body "note"
 # the integrator lands:    zygo land "$C"  (or a candidate cd_...)
+# candidate:               zygo candidate new [--base <change>] "$C" ... -> cd_... + state id
+# evidence:                zygo evidence record <st_id> --check tests --verdict pass --log <ref>
+#                          zygo land "$CD"   (needs passing evidence for that state id)
 zygo query landed-trace "$CD"                        # what was tested, by whom, on which state
 ```
 

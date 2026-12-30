@@ -132,6 +132,12 @@ pub struct AnnotationsOut { version: str, change: str, annotations: Vec<Annotati
 pub struct PolicyOut { version: str, policy: Policy }
 
 @derive(std.Json)
+pub struct CandidateView { version: str, id: str, base: str, changes: Vec<str>, state_id: str, landed: bool }
+
+@derive(std.Json)
+pub struct CandidateListOut { version: str, candidates: Vec<CandidateView> }
+
+@derive(std.Json)
 pub struct LandingEntry { op: str, actor: str, time_ns: u64 }
 
 @derive(std.Json)
@@ -176,28 +182,26 @@ pub fn help_json() -> str {
     cmds.push(cmd("version", vec1("--json"), "print name/version/wire as JSON"))
     cmds.push(cmd("help", vec1("--json"), "list commands, arguments, and error codes"))
     cmds.push(cmd("init", [], "create .zygote store in ZYGO_REPO (default .)"))
-    cmds.push(cmd("new", clone_str_vec(["--parents", "csv", "--intent", "msg", "--why", "text", "--ref", "ref"]), "create a change"))
-    cmds.push(cmd("describe", clone_str_vec(["<change>", "--message", "msg", "--why", "text", "--ref", "ref"]), "set a change's intent record (mandatory)"))
-    cmds.push(cmd("put", clone_str_vec(["<change>", "<path>", "<content>"]), "set a file's content in a change"))
+    cmds.push(cmd("new", clone_str_vec(["--intent", "msg", "--why", "text", "--ref", "ref", "--parents", "csv", "--key", "k"]), "create a change; --ref repeats"))
+    cmds.push(cmd("describe", clone_str_vec(["<change>", "--message", "msg", "--why", "text", "--ref", "ref", "--key", "k"]), "set a change's intent record (--message mandatory)"))
+    cmds.push(cmd("put", clone_str_vec(["<change>", "<path>", "<content>", "--key", "k"]), "set a file's content in a change"))
     cmds.push(cmd("join", vec1("<change>..."), "compute the state of a set of changes; stores st_/cf_ objects"))
-    cmds.push(cmd("resolve", clone_str_vec(["<conflict>", "<content_id>"]), "settle a conflict for its change pair, forever"))
-    cmds.push(cmd("land", vec1("<change>"), "integrator only: append to the landed set"))
+    cmds.push(cmd("resolve", clone_str_vec(["<conflict>", "<content_id>", "--key", "k"]), "settle a conflict for its change pair, forever"))
+    cmds.push(cmd("land", clone_str_vec(["<cd_id|change>", "--key", "k"]), "integrator only: append to the landed set (admission needs passing evidence for a candidate)"))
     cmds.push(cmd("status", [], "head, landed, changes, conflicts, resolutions, workspaces"))
     cmds.push(cmd("log", [], "the append-only operation log"))
-    cmds.push(cmd("undo", ["[op_seq]"], "reverse an operation via the log (never destructive)"))
-    cmds.push(cmd("query", vec1("not-landed"), "one query: changes not yet landed"))
-    cmds.push(cmd("workspace", clone_str_vec(["add|list|remove", "..."]), "disposable workspace views"))
-    cmds.push(cmd("checkout", clone_str_vec(["<slug>", "<change|st_id>"]), "materialize a change or state into a workspace"))
-    cmds.push(cmd("snapshot", clone_str_vec(["<change>", "<slug>"]), "snapshot workspace files into a change (O4)"))
+    cmds.push(cmd("undo", clone_str_vec(["[op_seq]", "--key", "k"]), "reverse an operation via the log (never destructive)"))
+    cmds.push(cmd("workspace", clone_str_vec(["add|list|remove|recover", "...", "--key", "k"]), "disposable workspace views"))
+    cmds.push(cmd("checkout", clone_str_vec(["<slug>", "<change|st_id>", "--key", "k"]), "materialize a change or state into a workspace"))
+    cmds.push(cmd("snapshot", clone_str_vec(["<change>", "<slug>", "--key", "k"]), "snapshot workspace files into a change (O4)"))
     cmds.push(cmd("cat", vec1("<content_id>"), "print stored content as JSON"))
     cmds.push(cmd("diff", clone_str_vec(["<a>", "<b>"]), "diff two changes or states (C11)"))
-    cmds.push(cmd("query", clone_str_vec(["not-landed|unlanded|evidence|state|change|annotations|landed-trace", "..."]), "queries: not-landed, unlanded (+conflicts), evidence, state, change, annotations, landed-trace"))
-    cmds.push(cmd("candidate", clone_str_vec(["new", "--base", "<change>..."]), "name a set of changes + base; computes its state id"))
-    cmds.push(cmd("evidence", clone_str_vec(["record", "<st_id>", "--check", "--verdict", "--log"]), "append-only evidence keyed by state id (C4)"))
-    cmds.push(cmd("conflict", clone_str_vec(["list | assign <cf_id> --owner <actor> | close <cf_id>"]), "conflicts as work items: owner, status, close (C3)"))
-    cmds.push(cmd("annotate", clone_str_vec(["<change>", "<path>", "--body", "text"]), "anchor a note to (change, content), never a line"))
-    cmds.push(cmd("policy", clone_str_vec(["show | set", "--default-role", "--grant", "--protect"]), "roles read<write<land<admin, protected paths (C12)"))
-    cmds.push(cmd("query", clone_str_vec(["landed-trace", "<cd_id|change>"]), "which set was tested, by whom, with what result, on which state id"))
+    cmds.push(cmd("query", clone_str_vec(["not-landed|unlanded|candidates|evidence|state|change|annotations|landed-trace", "..."]), "queries: not-landed, unlanded (+conflicts), candidates, evidence <st_id>, state <st_id>, change <id>, annotations <change> [--path], landed-trace <cd_id|change>"))
+    cmds.push(cmd("candidate", clone_str_vec(["new", "[--base <change>]", "<change>...", "--key", "k"]), "name a set of changes; computes its state id"))
+    cmds.push(cmd("evidence", clone_str_vec(["record", "<st_id>", "--check", "--verdict", "--log", "--key", "k"]), "append-only evidence keyed by state id (C4)"))
+    cmds.push(cmd("conflict", clone_str_vec(["list | assign <cf_id> --owner <actor> | close <cf_id>", "--key", "k"]), "conflicts as work items: owner, status, close (C3)"))
+    cmds.push(cmd("annotate", clone_str_vec(["<change>", "<path>", "--body", "text", "--key", "k"]), "anchor a note to (change, content), never a line"))
+    cmds.push(cmd("policy", clone_str_vec(["show | set", "--default-role", "--grant <actor>=<role>", "--protect <prefix>", "--key", "k"]), "roles read<write<land<admin, protected paths (C12)"))
     let codes = Vec.new<str>()
     codes.push("E_IMMUTABLE")
     codes.push("E_UNKNOWN_ID")
@@ -210,11 +214,19 @@ pub fn help_json() -> str {
 // ---- dispatch ----------------------------------------------------------------
 
 pub fn dispatch(args: [str]) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Random } {
+    let root = std.sys.Env.var("ZYGO_REPO").unwrap_or(".")
+    let actor = std.sys.Env.var("ZYGO_ACTOR").unwrap_or("agent:local")
+    dispatch_in(root, actor, args)
+}
+
+// dispatch_in — the same command surface with the repo and the actor as
+// arguments (C5, C12). `zygod` calls this; the actor never comes from the request.
+pub fn dispatch_in(root: str, actor: str, args: [str]) -> str needs { std.sys.Fs, std.sys.Random } {
     if args.len() == 0 { return help_json() }
     match args[0] {
         "version" => version_json(),
         "help" => help_json(),
-        _ => try { run_command(args)? } catch {
+        _ => try { run_command_in(root.clone(), actor.clone(), args)? } catch {
             std.sys.IoError { .. } => error_json("E_UNKNOWN_ID", "io error — missing object or uninitialized repo", "run: zygo init; run: zygo status", false),
             std.json.Bad { .. } => error_json("E_INVALID_ARG", "corrupt json in .zygote store", "inspect the object file in the message", false),
             std.Malformed { .. } => error_json("E_INVALID_ARG", "malformed data in .zygote store", "", false),
@@ -243,9 +255,7 @@ fn idem_save(move root: str, move actor: str, move command: str, args: [str], mo
     result
 }
 
-fn run_command(args: [str]) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.json.Bad, std.Malformed, std.os.Errno } {
-    let root = std.sys.Env.var("ZYGO_REPO").unwrap_or(".")
-    let actor = std.sys.Env.var("ZYGO_ACTOR").unwrap_or("agent:local")
+fn run_command_in(move root: str, move actor: str, args: [str]) -> str needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.json.Bad, std.Malformed, std.os.Errno } {
     // C12: the policy is enforced where the operation happens, not by the client
     let pol = read_policy(root.clone())?
     let need = command_role(args)
@@ -371,10 +381,41 @@ fn load_change(root: str, id: str) -> MaybeChange needs { std.sys.Fs } fails { s
     .Found { ch }
 }
 
+fn candidate_changes(root: str, cd_id: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    if !object_exists(root.clone(), cd_id.clone())? { return Vec.new<str>() }
+    let cd: Candidate = std.json.decode(get_object(root, cd_id)?)?
+    clone_str_vec(cd.changes.view_of())
+}
+
+// every change id that is landed: directly, or as part of a landed candidate
+fn landed_changes(root: str, meta: RepoMeta) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    let out = Vec.new<str>()
+    for id in meta.landed.view_of() {
+        if id.starts_with("cd_") {
+            for c in candidate_changes(root.clone(), id.clone())?.view_of() { out.push(c.clone()) }
+        } else {
+            out.push(id.clone())
+        }
+    }
+    out
+}
+
+fn change_landed(root: str, meta: RepoMeta, id: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    if is_landed(meta.clone(), id.clone()) { return true }
+    for lid in meta.landed.view_of() {
+        if lid.starts_with("cd_") {
+            for c in candidate_changes(root.clone(), lid.clone())?.view_of() {
+                if c == id { return true }
+            }
+        }
+    }
+    false
+}
+
 // .Some(error_json) when the change is under the landed fence (I4), else .None
 fn fence_check(root: str, id: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
-    let meta = read_meta(root)?
-    if is_landed(meta, id.clone()) {
+    let meta = read_meta(root.clone())?
+    if change_landed(root, meta, id.clone())? {
         return .Some(error_json_objs("E_IMMUTABLE", vec1(id.clone()), "change is under the landed fence (I4)", "no agent may rewrite a landed change", false))
     }
     .None
@@ -543,14 +584,27 @@ fn cmd_land(move root: str, move actor: str, args: [str]) -> str needs { std.sys
         .Found { ch: _ } => {},
         .Bad { json } => return json,
     }
+    let meta = read_meta(root.clone())?
+    if change_landed(root.clone(), meta.clone(), id.clone())? {
+        return std.json.encode(LandOut { version: WIRE, landed: clone_str_vec(meta.landed.view_of()) })
+    }
     let landed = land_change(root, id, actor, reason)?
     std.json.encode(LandOut { version: WIRE, landed })
 }
 
 fn cmd_candidate(move root: str, move actor: str, args: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed, std.os.Errno } {
-    if args.len() < 3 { return error_json("E_INVALID_ARG", "usage: zygo candidate new --base <change|''> <change>...", "run: zygo help --json", false) }
-    if args[1] != "new" { return error_json("E_INVALID_ARG", "usage: zygo candidate new --base <change|''> <change>...", "run: zygo help --json", false) }
+    if args.len() < 3 { return error_json("E_INVALID_ARG", "usage: zygo candidate new [--base <change>] <change>...", "run: zygo help --json", false) }
+    if args[1] != "new" { return error_json("E_INVALID_ARG", "usage: zygo candidate new [--base <change>] <change>...", "run: zygo help --json", false) }
     let base = flag(args, "--base").unwrap_or("")
+    if base.len() > 0 {
+        if base.len() != 32 || !std.enc.is_lower_hex(base.clone()) {
+            return error_json_objs("E_INVALID_ARG", vec1(base), "--base takes one change id (32 hex); omit it for no base", "e.g. zygo candidate new --base <change> <change>...", false)
+        }
+        match load_change(root.clone(), base.clone())? {
+            .Found { ch: _ } => {},
+            .Bad { json } => return json,
+        }
+    }
     let changes = Vec.new<Change>()
     let ids = Vec.new<str>()
     let i = 2u64
@@ -563,6 +617,7 @@ fn cmd_candidate(move root: str, move actor: str, args: [str]) -> str needs { st
         }
         i += 1
     }
+    if ids.len() == 0 { return error_json("E_INVALID_ARG", "candidate new needs at least one change after the flags", "usage: zygo candidate new [--base <change>] <change>...", false) }
     ids.sort()
     let rs_ids = list_ids(root.clone(), "rs_")?
     let resolutions = Vec.new<Resolution>()
@@ -815,26 +870,28 @@ fn cmd_undo(move root: str, move actor: str, args: [str]) -> str needs { std.sys
 }
 
 fn cmd_query(root: str, args: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
-    let usage = "usage: zygo query not-landed | unlanded | evidence <st_id> | state <st_id> | change <id> | annotations <change> | landed-trace <cd_id|change>"
+    let usage = "usage: zygo query not-landed | unlanded | candidates | evidence <st_id> | state <st_id> | change <id> | annotations <change> | landed-trace <cd_id|change>"
     if args.len() < 2 { return error_json("E_INVALID_ARG", usage, "run: zygo help --json", false) }
     match args[1] {
         "not-landed" => {
             let meta = read_meta(root.clone())?
+            let done = landed_changes(root.clone(), meta)?
             let out = Vec.new<str>()
             for id in list_ids(root.clone(), "")?.view_of() {
                 let ch: Change = std.json.decode(get_object(root.clone(), id.clone())?)?
-                if !ch.abandoned && !is_landed(meta, id.clone()) { out.push(id.clone()) }
+                if !ch.abandoned && !done.contains(id.clone()) { out.push(id.clone()) }
             }
             std.json.encode(QueryOut { version: WIRE, changes: out })
         }
         "unlanded" => {
             // the one query (I5): what is not landed yet, and what conflicts with it
             let meta = read_meta(root.clone())?
+            let done = landed_changes(root.clone(), meta)?
             let changes = Vec.new<Change>()
             let ids = Vec.new<str>()
             for id in list_ids(root.clone(), "")?.view_of() {
                 let ch: Change = std.json.decode(get_object(root.clone(), id.clone())?)?
-                if !ch.abandoned && !is_landed(meta, id.clone()) { changes.push(ch); ids.push(id.clone()) }
+                if !ch.abandoned && !done.contains(id.clone()) { changes.push(ch); ids.push(id.clone()) }
             }
             let rs_ids = list_ids(root.clone(), "rs_")?
             let resolutions = Vec.new<Resolution>()
@@ -885,20 +942,33 @@ fn cmd_query(root: str, args: [str]) -> str needs { std.sys.Fs } fails { std.sys
             }
             std.json.encode(AnnotationsOut { version: WIRE, change: id, annotations: out })
         }
+        "candidates" => {
+            let meta = read_meta(root.clone())?
+            let out = Vec.new<CandidateView>()
+            for cid in list_ids(root.clone(), "cd_")?.view_of() {
+                let cd: Candidate = std.json.decode(get_object(root.clone(), cid.clone())?)?
+                let landed = is_landed(meta.clone(), cd.id.clone())
+                out.push(CandidateView { version: WIRE, id: cd.id, base: cd.base, changes: cd.changes, state_id: cd.state_id, landed })
+            }
+            std.json.encode(CandidateListOut { version: WIRE, candidates: out })
+        }
         "landed-trace" => {
             // Gate E: for a candidate (or change), which set was tested, by whom,
-            // with what result, on which state id — and did it land.
+            // with what result, on which state id — and did it land. A change
+            // landed as part of a candidate counts as landed and resolves to it.
             if args.len() < 3 { return error_json("E_INVALID_ARG", usage, "run: zygo help --json", false) }
             let id = args[2].clone()
             let meta = read_meta(root.clone())?
             let changes = Vec.new<Change>()
             let candidate = ""
             let state_id = ""
+            let landing_ids = Vec.new<str>()
             if id.starts_with("cd_") {
-                if !object_exists(root.clone(), id.clone())? { return error_json_objs("E_UNKNOWN_ID", vec1(id.clone()), "no such candidate", "run: zygo candidate new ...", false) }
+                if !object_exists(root.clone(), id.clone())? { return error_json_objs("E_UNKNOWN_ID", vec1(id.clone()), "no such candidate", "run: zygo query candidates", false) }
                 let cd: Candidate = std.json.decode(get_object(root.clone(), id.clone())?)?
                 candidate = id.clone()
                 state_id = cd.state_id.clone()
+                landing_ids.push(id.clone())
                 for cid in cd.changes.view_of() {
                     match load_change(root.clone(), cid.clone())? {
                         .Found { ch } => changes.push(ch),
@@ -908,19 +978,35 @@ fn cmd_query(root: str, args: [str]) -> str needs { std.sys.Fs } fails { std.sys
             } else {
                 match load_change(root.clone(), id.clone())? {
                     .Found { ch } => {
-                        let for_join = Vec.new<Change>()
-                        for_join.push(ch.clone())
                         changes.push(ch)
-                        let rs_ids = list_ids(root.clone(), "rs_")?
-                        let resolutions = Vec.new<Resolution>()
-                        for rid in rs_ids.view_of() {
-                            let r: Resolution = std.json.decode(get_object(root.clone(), rid.clone())?)?
-                            resolutions.push(r)
-                        }
-                        let jr = join(for_join, resolutions.view_of())
-                        state_id = jr.state.id.clone()
                     }
                     .Bad { json } => return json,
+                }
+                landing_ids.push(id.clone())
+                // a change landed inside a candidate: the tested state is the
+                // candidate's state id, and the land op names the candidate
+                for lid in meta.landed.view_of() {
+                    if lid.starts_with("cd_") {
+                        if candidate_changes(root.clone(), lid.clone())?.contains(id.clone()) {
+                            candidate = lid.clone()
+                            landing_ids.push(lid.clone())
+                        }
+                    }
+                }
+                if candidate.len() > 0 {
+                    let cd: Candidate = std.json.decode(get_object(root.clone(), candidate.clone())?)?
+                    state_id = cd.state_id.clone()
+                } else {
+                    let for_join = Vec.new<Change>()
+                    for ch in changes.view_of() { for_join.push(ch.clone()) }
+                    let rs_ids = list_ids(root.clone(), "rs_")?
+                    let resolutions = Vec.new<Resolution>()
+                    for rid in rs_ids.view_of() {
+                        let r: Resolution = std.json.decode(get_object(root.clone(), rid.clone())?)?
+                        resolutions.push(r)
+                    }
+                    let jr = join(for_join, resolutions.view_of())
+                    state_id = jr.state.id.clone()
                 }
             }
             let evidence = Vec.new<Evidence>()
@@ -930,11 +1016,15 @@ fn cmd_query(root: str, args: [str]) -> str needs { std.sys.Fs } fails { std.sys
             }
             let landings = Vec.new<LandingEntry>()
             for o in list_ops(root.clone())?.view_of() {
-                if o.command == "land" && o.args.contains(id.clone()) {
-                    landings.push(LandingEntry { op: o.id.clone(), actor: o.actor.clone(), time_ns: o.time_ns })
+                if o.command == "land" {
+                    let hit = false
+                    for lid in landing_ids.view_of() {
+                        if o.args.contains(lid.clone()) { hit = true }
+                    }
+                    if hit { landings.push(LandingEntry { op: o.id.clone(), actor: o.actor.clone(), time_ns: o.time_ns }) }
                 }
             }
-            let landed = meta.landed.contains(id.clone())
+            let landed = if id.starts_with("cd_") { is_landed(meta, id.clone()) } else { change_landed(root.clone(), meta, id.clone())? }
             std.json.encode(LandedTraceOut { version: WIRE, id, candidate, state_id, landed, changes, evidence, landings })
         }
         _ => error_json("E_INVALID_ARG", usage, "run: zygo help --json", false),

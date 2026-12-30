@@ -23,3 +23,10 @@ the structured intent record (`--why`, `--ref`), conflicts as work items
 (`conflict list/assign/close`), content-anchored annotations, the policy/ACL
 gate (`E_POLICY_DENIED`), and `query landed-trace`. It shares
 `zy/lib.sh` and prints `PASS` or `FAIL: reason`.
+
+## zygod HTTP smoke test (Phase 5)
+
+`bash conformance/zygod.sh` starts `zygod` on a free loopback port with a token
+table and checks `GET /v1/version`, `POST /v1/exec`, token → actor attribution
+(never from the request), 401/404/400 structured errors, and the policy gate
+over HTTP. Prints `PASS` or `FAIL: reason`.

@@ -44,7 +44,8 @@ blood build -o zygo  # native CLI binary
 | `PROPERTIES.md` | the properties a VCS for agents must guarantee, with acceptance tests |
 | `MODEL.md` | Phase-1 spec: objects, id formats, operations, invariants, algebra laws, wire errors |
 | `conformance/` | the 12 acceptance tests (PROPERTIES.md §7); `bash conformance/run.sh` — jj scores 11/12 (Gate B) |
-| `package.blood`, `main.blood`, `main_tests.blood` | Phase-2 Blood package `zygote`: the `zygo` CLI skeleton (`version`/`help --json`) |
+| `package.blood`, `main.blood`, `zygod.blood`, `core.blood`, `store.blood` | the Blood package `zygote`: `zygo` CLI (`zygote.main`) and `zygod` HTTP/JSON service (`zygote.zygod.main`) |
+| `conformance/zygo.sh` helpers: `conformance/run-zygo.sh`, `conformance/delivery.sh`, `conformance/zygod.sh` | 12 acceptance tests; Phase-4 delivery checks; zygod HTTP smoke test |
 | `bench/jj-baseline.sh` | benchmark skeleton: jj op latencies on a synthetic repo |
 | `AGENTS.md` | the contract every agent follows in this repo |
 | `bin/zygo` | Phase-0 agent entrypoint (stamps the actor, execs jj) |

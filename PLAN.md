@@ -23,17 +23,19 @@ Phases 0–4 are built, tested, and landed on `main` (GitHub `tacoda/zygote`).
 | Gate A — jj baseline operational | **met** | repo live, fence + op log verified |
 | Gate B — conformance suite runs, jj 11/12 | **met** | `conformance/last-run-jj.txt` (t02 = the target miss) |
 | Gate C — acceptance 1,2,3,5,6,7,8,12 on the engine | **met** | `bash conformance/run-zygo.sh` → **12/12** (`conformance/last-run-zygo.txt`), incl. z02 pair-keyed resolution that jj misses |
-| Gate D — blind agent works from docs alone | docs landed (`agent/AGENTS.md`, `agent/SKILL.md`, `agent/examples.sh` 10/10 PASS); the blind-agent exercise itself still to schedule | `agent/` |
+| Gate D — blind agent works from docs alone | **met** | blind-agent run on a fresh repo with only `./zygo` + `agent/AGENTS.md` + `agent/SKILL.md`: task completed end to end; 7 doc/behavior gaps found and fixed (`agent/blind-run.md`) |
 | Gate E — landed change → who tested what, on which state id | **met** | one query: `zygo query landed-trace <cd_id|change>` → candidate, state id, changes, evidence (actor, verdict), landings; `conformance/delivery.sh` PASS |
-| Gate F — one real Kiln repo on Zygote | not started (Phase 5) | — |
+| Gate F — one real Kiln repo on Zygote | in progress (Phase 5) | `zygod` HTTP/JSON service built (`zygod.blood`, `conformance/zygod.sh`); Kiln adapter + git bridge next |
 
-Current phase: **Phase 5 (Kiln integration)** — `zygod` server, `vcs = "zygote"`
-adapter, git bridge. Known limitation recorded in Phase 5: Blood std has no TLS;
-`zygod` is local-only until transport security is added.
+Current phase: **Phase 5 (Kiln integration)** — `zygod` HTTP/JSON service built
+(local-only); `vcs = "zygote"` adapter, import, git bridge next. Known limitation
+recorded in Phase 5: Blood std has no TLS; `zygod` is local-only until transport
+security is added.
 
 Working loop per change: edit in Blood → `blood check && blood test` →
-`blood build -o zygo` → `bash conformance/run-zygo.sh` + `bash
-conformance/delivery.sh` + `bash agent/examples.sh` → `bin/zygo describe` →
+`blood build -o zygo` + `blood build zygote.zygod.main -o zygod` → `bash
+conformance/run-zygo.sh` + `bash conformance/delivery.sh` + `bash
+conformance/zygod.sh` + `bash agent/examples.sh` → `bin/zygo describe` →
 land (`bookmark set main/landed -r @`, push) — see `docs/jj-workflow.md`.
 
 ---
@@ -334,9 +336,15 @@ that jj misses (t02, 11/12).
       `agent/examples.md` + executable `agent/examples.sh` (ten worked
       examples, all PASS)
 
-**Gate D:** a blind agent completes a task using only the docs, with no shell
-knowledge and no git — docs landed; the blind-agent run itself is the
-exercise to schedule next.
+**Gate D: met** (2026-12-30). A blind agent worked in a fresh temp repo that
+contained only `./zygo`, `agent/AGENTS.md`, and `agent/SKILL.md` (no source, no
+repo docs, no git). It completed the full loop — two changes, join with a
+pair-keyed conflict, assign + close refusal + resolve + close, annotate, a
+candidate, passing evidence, land, landed-trace — on the first attempt. It
+reported 7 doc/behavior gaps; all were fixed in the same change (candidate
+`--base` validation, candidate-landed changes counted as landed and fenced,
+`query candidates`, `--key` listed in `help --json`, duplicate `query` help
+entries removed, exit-status rule documented). Evidence: `agent/blind-run.md`.
 
 ### Phase 4 — Delivery layer (4–6 weeks)
 
@@ -372,6 +380,10 @@ and whether / by whom it landed (`landings`: op, actor, time). Checks:
 
 ### Phase 5 — Kiln integration (6–10 weeks)
 
+- [x] `zygod` HTTP/JSON service v0 (local-only): `GET /v1/version`,
+      `POST /v1/exec {"args": [...]}` → the same command surface as the CLI;
+      actor never from the request (ZYGOD_AUTH token→actor map, else local dev
+      actor); `conformance/zygod.sh` PASS. TLS/auth stay deferred (see below)
 - [ ] adapter behind `vcs = "zygote"` per repository; import from git
 - [ ] git bridge: export a state to a git branch; push to mirrors
 - [ ] dual-write window; rollback path

@@ -69,7 +69,22 @@ zy "$R2" land "$CD" >/dev/null || fail "land candidate failed"
 out=$(zy "$R2" query landed-trace "$CD")
 jassert "$out" 'd["landed"] == True and len(d["landings"]) == 1 and len(d["changes"]) == 1' || fail "trace after land: $out"
 jassert "$out" 'd["landings"][0]["actor"] == "agent:conformance" and d["landings"][0]["op"].startswith("op_")' || fail "trace landings: $out"
+# a change landed as part of a candidate is landed, fenced, and traces to that candidate
+out=$(zy "$R2" query landed-trace "$C")
+jassert "$out" 'd["landed"] == True and d["candidate"] == "'"$CD"'" and len(d["landings"]) == 1' || fail "trace of a candidate-landed change: $out"
+out=$(zy "$R2" query unlanded)
+jassert "$out" '"'"$C"'"' not in d["changes"]' || fail "unlanded still lists a candidate-landed change: $out"
+out=$(zy "$R2" query not-landed)
+jassert "$out" '"'"$C"'"' not in d["changes"]' || fail "not-landed still lists a candidate-landed change: $out"
+out=$(zy "$R2" put "$C" f.txt nope)
+jassert "$out" 'd["code"] == "E_IMMUTABLE"' || fail "candidate-landed change is not fenced: $out"
+out=$(zy "$R2" query candidates)
+jassert "$out" 'any(c["id"] == "'"$CD"'" and c["landed"] == True for c in d["candidates"])' || fail "candidates query: $out"
 C2=$(jget "$(zy "$R2" new --intent 'change D')" change)
+out=$(zy "$R2" candidate new --base "$CD" "$C2")
+jassert "$out" 'd["code"] == "E_INVALID_ARG"' || fail "non-change --base accepted: $out"
+out=$(zy "$R2" candidate new)
+jassert "$out" 'd["code"] == "E_INVALID_ARG"' || fail "candidate new without changes: $out"
 zy "$R2" land "$C2" >/dev/null || fail "land change failed"
 out=$(zy "$R2" query landed-trace "$C2")
 jassert "$out" 'd["landed"] == True and d["candidate"] == "" and d["state_id"].startswith("st_")' || fail "trace by change: $out"

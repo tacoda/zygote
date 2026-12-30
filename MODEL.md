@@ -22,7 +22,7 @@ candidate · evidence · landing · operation · actor.
 | resolution | `rs_` + 16 hex blake3(conflict_id, result) | first 8 | applies to that pair of changes everywhere, forever (M7) |
 | candidate | `cd_` + 12 hex | first 8 | named set of change ids + base + computed state_id |
 | evidence | `ev_` + 12 hex | first 8 | keyed by state_id — valid only for that state (C4) |
-| landing | integer seq | `#<n>` | append-only, one writer (C2, O9) |
+| landing | integer seq | `#<n>` | append-only, one writer (C2, O9); landing a candidate marks its changes landed (fence + unlanded queries expand landed candidates) |
 | annotation | `an_` + 12 hex blake3(change, content_id, body, actor) | first 8 | anchored to (change, content), never to a line number |
 | policy | `policy` (singleton object) | — | grants actor → role (read < write < land < admin), protected path prefixes; absent = default admin (unrestricted local mode) |
 
@@ -44,7 +44,7 @@ safe (C4). Every call names its actor (C12). No editor, pager, prompt, TTY.
 | `undo` | op? | reverses via the operation log (O3); never destructive |
 | `workspace add/remove` | workspace, rev, lease | disposable views per agent (C1) |
 | `evidence record` | state_id, check, verdict, log ref | append-only; agents can create, never edit (C4) |
-| `query` | revset/ids | JSON answer — e.g. "not landed yet" is one query (I5); `landed-trace <cd_id|change>` joins candidate + evidence + landings for Gate E |
+| `query` | revset/ids | JSON answer — e.g. "not landed yet" is one query (I5); `candidates` lists candidates with landed; `landed-trace <cd_id|change>` joins candidate + evidence + landings for Gate E (a candidate-landed change resolves to its candidate) |
 | `export-git` | state | bridge: writes a git branch (import/export, mirrors) |
 | `version --json` / `help --json` | — | first call every agent makes (C8, C9) |
 
