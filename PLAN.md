@@ -14,6 +14,30 @@ system. A code review UI.
 
 ---
 
+## 0. Status (2026-12-30)
+
+Phases 0–4 are built, tested, and landed on `main` (GitHub `tacoda/zygote`).
+
+| Gate | Status | Evidence |
+|---|---|---|
+| Gate A — jj baseline operational | **met** | repo live, fence + op log verified |
+| Gate B — conformance suite runs, jj 11/12 | **met** | `conformance/last-run-jj.txt` (t02 = the target miss) |
+| Gate C — acceptance 1,2,3,5,6,7,8,12 on the engine | **met** | `bash conformance/run-zygo.sh` → **12/12** (`conformance/last-run-zygo.txt`), incl. z02 pair-keyed resolution that jj misses |
+| Gate D — blind agent works from docs alone | docs landed (`agent/AGENTS.md`, `agent/SKILL.md`, `agent/examples.sh` 10/10 PASS); the blind-agent exercise itself still to schedule | `agent/` |
+| Gate E — landed change → who tested what, on which state id | **met in v0** via `query evidence <st_id>` + `query change <id>`; single `landed-trace` query is polish | smoke-tested: E_POLICY_DENIED / E_STALE_STATE / admit paths |
+| Gate F — one real Kiln repo on Zygote | not started (Phase 5) | — |
+
+Current phase: **Phase 5 (Kiln integration)** — `zygod` server, `vcs = "zygote"`
+adapter, git bridge. Known limitation recorded in Phase 5: Blood std has no TLS;
+`zygod` is local-only until transport security is added.
+
+Working loop per change: edit in Blood → `blood check && blood test` →
+`bash conformance/run-zygo.sh` + `bash agent/examples.sh` → `bin/zygo
+describe` → land (`bookmark set main/landed -r @`, push) — see
+`docs/jj-workflow.md`.
+
+---
+
 ## 1. Position
 
 | | |
@@ -344,7 +368,7 @@ remaining polish.
 - [ ] read path in Kiln UI: candidates, states, conflicts
 - [ ] UI-lite: candidate list + conflict list
 - [ ] **TLS/auth for `zygod` (deferred):** Blood std has no TLS or security
-      layer (noted 2026-… — v0 is not production ready). When `zygod` becomes
+      layer (noted 2026-12-30 — v0 is not production ready). When `zygod` becomes
       a network service, transport security and auth must be added then
       (e.g. behind a TLS-terminating proxy or an FFI TLS lib); until then
       `zygod` is local-only.
@@ -407,15 +431,15 @@ A VCS must be verified like a compiler, not like a feature.
 
 ---
 
-## 9. Scale and performance targets (fill in before Phase 2)
+## 9. Scale and performance targets
 
-| Metric | Target |
-|---|---|
-| common commands (status, diff, log, describe) | < 50 ms p99 locally |
-| join of two states | < 200 ms p99 for repos up to 100k changes |
-| concurrent agents per repo | 100 with no lock contention |
-| repository size | define the largest repo to support (Kiln monorepo?) |
-| storage overhead vs git | ≤ 2× at rest |
+| Metric | Target | Measured baseline (2026-12-30, `bench/jj-baseline.sh 50 5`, 50-change synthetic repo, jj 0.48 adapter) |
+|---|---|---|
+| common commands (status, diff, log, describe) | < 50 ms p99 locally | jj: status 13 ms, diff 15 ms, log 18 ms, op log 19 ms median — inside target |
+| join of two states | < 200 ms p99 for repos up to 100k changes | zygo `join` is in-memory over object files; not yet benched at scale |
+| concurrent agents per repo | 100 with no lock contention | store lock serializes mutations (z06 passes); 100-agent run pending (Phase 8) |
+| repository size | define the largest repo to support (Kiln monorepo?) | open |
+| storage overhead vs git | ≤ 2× at rest | open |
 
 ---
 
@@ -451,6 +475,12 @@ A VCS must be verified like a compiler, not like a feature.
 workspace, change, state, join, conflict (pair-keyed), resolution, operation
 log, undo, candidate, evidence, landing, actor, JSON everywhere, one repo.
 No server, no UI. A conformance suite it passes.
+
+**v1 status (2026-12-30): met.** All of the above are implemented and landed;
+`conformance/run-zygo.sh` scores 12/12, `agent/examples.sh` 10/10, property tests
+green to 300 seeds. Remaining before calling it shipped: the Gate D
+blind-agent exercise, Phase 4 polish (`landed-trace`, annotations/ACL), and
+the Phase 0 `jj sparse`/`util gc` timer.
 
 Then Kiln integration in v2.
 
