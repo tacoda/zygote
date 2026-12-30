@@ -24,7 +24,7 @@ Phases 0–4 are built, tested, and landed on `main` (GitHub `tacoda/zygote`).
 | Gate B — conformance suite runs, jj 11/12 | **met** | `conformance/last-run-jj.txt` (t02 = the target miss) |
 | Gate C — acceptance 1,2,3,5,6,7,8,12 on the engine | **met** | `bash conformance/run-zygo.sh` → **12/12** (`conformance/last-run-zygo.txt`), incl. z02 pair-keyed resolution that jj misses |
 | Gate D — blind agent works from docs alone | docs landed (`agent/AGENTS.md`, `agent/SKILL.md`, `agent/examples.sh` 10/10 PASS); the blind-agent exercise itself still to schedule | `agent/` |
-| Gate E — landed change → who tested what, on which state id | **met in v0** via `query evidence <st_id>` + `query change <id>`; single `landed-trace` query is polish | smoke-tested: E_POLICY_DENIED / E_STALE_STATE / admit paths |
+| Gate E — landed change → who tested what, on which state id | **met** | one query: `zygo query landed-trace <cd_id|change>` → candidate, state id, changes, evidence (actor, verdict), landings; `conformance/delivery.sh` PASS |
 | Gate F — one real Kiln repo on Zygote | not started (Phase 5) | — |
 
 Current phase: **Phase 5 (Kiln integration)** — `zygod` server, `vcs = "zygote"`
@@ -32,9 +32,9 @@ adapter, git bridge. Known limitation recorded in Phase 5: Blood std has no TLS;
 `zygod` is local-only until transport security is added.
 
 Working loop per change: edit in Blood → `blood check && blood test` →
-`bash conformance/run-zygo.sh` + `bash agent/examples.sh` → `bin/zygo
-describe` → land (`bookmark set main/landed -r @`, push) — see
-`docs/jj-workflow.md`.
+`blood build -o zygo` → `bash conformance/run-zygo.sh` + `bash
+conformance/delivery.sh` + `bash agent/examples.sh` → `bin/zygo describe` →
+land (`bookmark set main/landed -r @`, push) — see `docs/jj-workflow.md`.
 
 ---
 
@@ -350,15 +350,25 @@ exercise to schedule next.
 - [x] landing: append-only, one writer; **admission** = `zygo land <cd_id>`
       requires passing evidence for exactly the candidate's state id
       (`E_POLICY_DENIED` otherwise; smoke-tested all three paths)
-- [ ] conflict items, annotations, policy/ACL
-- [ ] "remember": intent record per change (describe already stores intent;
-      structured intent record pending)
+- [x] conflict items: `conflict list | assign <cf_id> --owner <actor> | close
+      <cf_id>` — owner/status live on the conflict object (preserved across
+      joins), status derived open/resolved/closed, close needs a resolution
+- [x] annotations: `annotate <change> <path> --body <text>` anchors to
+      (change id, content id), never a line; `query annotations <change>
+      [--path <p>]`; undo supersedes, never deletes
+- [x] policy/ACL: singleton `policy` object — roles read < write < land <
+      admin, actor grants (exact or `*`), protected path prefixes; enforced at
+      dispatch before the command runs (`E_POLICY_DENIED`); default policy is
+      admin (unrestricted local mode, C12 enforced server-side later);
+      `policy show | set --default-role --grant --protect`
+- [x] "remember": structured intent record — `new`/`describe` take
+      `--intent/--message` (summary, mandatory), `--why`, repeatable `--ref`
 
-**Gate E:** for any landed change, one command answers which set was tested,
-by whom, with what result, on which state id — `zygo query evidence <st_id>`
-plus `zygo query change <id>` (intent) cover it in v0; a single
-`zygo query landed-trace <cd_id>` joining candidate+evidence+ops is the
-remaining polish.
+**Gate E: met.** `zygo query landed-trace <cd_id|change>` answers in one JSON
+object which set was tested (`changes`), by whom and with what result
+(`evidence`: actor, check, verdict, log_ref), on which state id (`state_id`),
+and whether / by whom it landed (`landings`: op, actor, time). Checks:
+`conformance/delivery.sh`.
 
 ### Phase 5 — Kiln integration (6–10 weeks)
 

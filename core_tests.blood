@@ -114,3 +114,44 @@ test "I2/I8: state id is a pure function of content — same tree+conflicts, sam
     let s3 = make_state(map1("a.txt", "c2"), clone_str_vec(["cf_x"]))
     assert s3.id != s1.id
 }
+
+
+test "annotation ids are deterministic and keyed by change, content, body, actor" {
+    let a = annotation_id("c1", "cid1", "looks wrong", "agent:a")
+    let b = annotation_id("c1", "cid1", "looks wrong", "agent:a")
+    assert a == b
+    assert a.starts_with("an_")
+    assert annotation_id("c1", "cid1", "other body", "agent:a") != a
+    assert annotation_id("c1", "cid1", "looks wrong", "agent:b") != a
+    assert annotation_id("c2", "cid1", "looks wrong", "agent:a") != a
+    assert annotation_id("c1", "cid2", "looks wrong", "agent:a") != a
+}
+
+test "policy roles: write < land < admin, grants override default_role, last grant wins" {
+    assert role_rank("read") < role_rank("write")
+    assert role_rank("write") < role_rank("land")
+    assert role_rank("land") < role_rank("admin")
+    assert role_rank("bogus") == 0
+    let gs = Vec.new<Grant>()
+    gs.push(Grant { actor: "agent:a", role: "read" })
+    gs.push(Grant { actor: "agent:a", role: "land" })
+    gs.push(Grant { actor: "agent:b", role: "admin" })
+    let p = Policy { default_role: "write", grants: gs, protected_paths: vec1("secrets/") }
+    assert policy_role(p, "agent:unknown") == "write"
+    assert policy_role(p, "agent:a") == "land"
+    assert policy_role(p, "agent:b") == "admin"
+    assert path_protected(p, "secrets/key.txt")
+    assert !path_protected(p, "src/main.blood")
+    assert !path_protected(p, "secrets")   // prefix match on the written path, not its parent
+}
+
+test "command_role: reads need read, mutations need write, land and policy set are gated" {
+    assert command_role(["query", "unlanded"]) == "read"
+    assert command_role(["status"]) == "read"
+    assert command_role(["conflict", "list"]) == "read"
+    assert command_role(["conflict", "assign", "cf_x"]) == "write"
+    assert command_role(["policy", "show"]) == "read"
+    assert command_role(["policy", "set"]) == "admin"
+    assert command_role(["land", "cd_x"]) == "land"
+    assert command_role(["put", "c", "p", "v"]) == "write"
+}

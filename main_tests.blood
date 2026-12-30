@@ -32,3 +32,41 @@ test "dispatch version returns version json; unknown command returns a structure
         assert e.objects.len() == 0
     }
 }
+
+
+test "policy gates land and protected paths; a grant allows the role" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Random.Fixed } {
+        std.sys.Env.Test.set("ZYGO_REPO", "/repo")
+        std.sys.Env.Test.set("ZYGO_ACTOR", "agent:admin")
+        let init_out = dispatch(["init"])
+        let a: Ack = std.json.decode(init_out)?
+        assert a.ok
+
+        let set_out = dispatch(["policy", "set", "--default-role", "write", "--grant", "agent:admin=admin", "--grant", "agent:lander=land", "--protect", "secrets/"])
+        let p: PolicyOut = std.json.decode(set_out)?
+        assert p.policy.default_role == "write"
+        assert p.policy.grants.len() == 2
+        assert p.policy.protected_paths.len() == 1
+
+        std.sys.Env.Test.set("ZYGO_ACTOR", "agent:worker")
+        let c_out = dispatch(["new", "--intent", "x"])
+        let c: NewOut = std.json.decode(c_out)?
+        let put_denied = dispatch(["put", c.change.clone(), "secrets/key.txt", "nope"])
+        let e1: ErrorInfo = std.json.decode(put_denied)?
+        assert e1.code == "E_POLICY_DENIED"
+        let put_ok = dispatch(["put", c.change.clone(), "src/f.txt", "ok"])
+        let p2: PutOut = std.json.decode(put_ok)?
+        assert p2.content_id.len() == 64
+        let land_denied = dispatch(["land", c.change.clone()])
+        let e2: ErrorInfo = std.json.decode(land_denied)?
+        assert e2.code == "E_POLICY_DENIED"
+        let pol_denied = dispatch(["policy", "set", "--default-role", "admin"])
+        let e3: ErrorInfo = std.json.decode(pol_denied)?
+        assert e3.code == "E_POLICY_DENIED"
+
+        std.sys.Env.Test.set("ZYGO_ACTOR", "agent:lander")
+        let land_ok = dispatch(["land", c.change.clone()])
+        let l: LandOut = std.json.decode(land_ok)?
+        assert l.landed.contains(c.change)
+    }
+}

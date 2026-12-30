@@ -104,6 +104,48 @@ pub struct EvidenceOut { version: str, evidence: Evidence }
 @derive(std.Json)
 pub struct EvidenceListOut { version: str, state_id: str, evidence: Vec<Evidence> }
 
+@derive(std.Json)
+pub struct ConflictView {
+    version: str
+    id: str
+    change_a: str
+    change_b: str
+    path: str
+    owner: str
+    status: str        // open | resolved | closed (resolved is derived from resolutions)
+    resolved: bool
+}
+
+@derive(std.Json)
+pub struct ConflictListOut { version: str, conflicts: Vec<ConflictView> }
+
+@derive(std.Json)
+pub struct ConflictOut { version: str, conflict: Conflict }
+
+@derive(std.Json)
+pub struct AnnotationOut { version: str, annotation: Annotation }
+
+@derive(std.Json)
+pub struct AnnotationsOut { version: str, change: str, annotations: Vec<Annotation> }
+
+@derive(std.Json)
+pub struct PolicyOut { version: str, policy: Policy }
+
+@derive(std.Json)
+pub struct LandingEntry { op: str, actor: str, time_ns: u64 }
+
+@derive(std.Json)
+pub struct LandedTraceOut {
+    version: str
+    id: str                 // the candidate or change id asked about
+    candidate: str          // cd_... or ""
+    state_id: str
+    landed: bool
+    changes: Vec<Change>    // the set that was tested
+    evidence: Vec<Evidence> // by whom, what result, for this state id
+    landings: Vec<LandingEntry>
+}
+
 // ---- pure helpers ----------------------------------------------------------
 
 pub fn version_json() -> str {
@@ -134,8 +176,8 @@ pub fn help_json() -> str {
     cmds.push(cmd("version", vec1("--json"), "print name/version/wire as JSON"))
     cmds.push(cmd("help", vec1("--json"), "list commands, arguments, and error codes"))
     cmds.push(cmd("init", [], "create .zygote store in ZYGO_REPO (default .)"))
-    cmds.push(cmd("new", clone_str_vec(["--parents", "csv", "--intent", "msg"]), "create a change"))
-    cmds.push(cmd("describe", clone_str_vec(["<change>", "--message", "msg"]), "set a change's intent (mandatory)"))
+    cmds.push(cmd("new", clone_str_vec(["--parents", "csv", "--intent", "msg", "--why", "text", "--ref", "ref"]), "create a change"))
+    cmds.push(cmd("describe", clone_str_vec(["<change>", "--message", "msg", "--why", "text", "--ref", "ref"]), "set a change's intent record (mandatory)"))
     cmds.push(cmd("put", clone_str_vec(["<change>", "<path>", "<content>"]), "set a file's content in a change"))
     cmds.push(cmd("join", vec1("<change>..."), "compute the state of a set of changes; stores st_/cf_ objects"))
     cmds.push(cmd("resolve", clone_str_vec(["<conflict>", "<content_id>"]), "settle a conflict for its change pair, forever"))
@@ -149,9 +191,13 @@ pub fn help_json() -> str {
     cmds.push(cmd("snapshot", clone_str_vec(["<change>", "<slug>"]), "snapshot workspace files into a change (O4)"))
     cmds.push(cmd("cat", vec1("<content_id>"), "print stored content as JSON"))
     cmds.push(cmd("diff", clone_str_vec(["<a>", "<b>"]), "diff two changes or states (C11)"))
-    cmds.push(cmd("query", clone_str_vec(["not-landed|unlanded|evidence", "..."]), "queries: not-landed, unlanded (+conflicts), evidence <st_id>, state, change"))
+    cmds.push(cmd("query", clone_str_vec(["not-landed|unlanded|evidence|state|change|annotations|landed-trace", "..."]), "queries: not-landed, unlanded (+conflicts), evidence, state, change, annotations, landed-trace"))
     cmds.push(cmd("candidate", clone_str_vec(["new", "--base", "<change>..."]), "name a set of changes + base; computes its state id"))
     cmds.push(cmd("evidence", clone_str_vec(["record", "<st_id>", "--check", "--verdict", "--log"]), "append-only evidence keyed by state id (C4)"))
+    cmds.push(cmd("conflict", clone_str_vec(["list | assign <cf_id> --owner <actor> | close <cf_id>"]), "conflicts as work items: owner, status, close (C3)"))
+    cmds.push(cmd("annotate", clone_str_vec(["<change>", "<path>", "--body", "text"]), "anchor a note to (change, content), never a line"))
+    cmds.push(cmd("policy", clone_str_vec(["show | set", "--default-role", "--grant", "--protect"]), "roles read<write<land<admin, protected paths (C12)"))
+    cmds.push(cmd("query", clone_str_vec(["landed-trace", "<cd_id|change>"]), "which set was tested, by whom, with what result, on which state id"))
     let codes = Vec.new<str>()
     codes.push("E_IMMUTABLE")
     codes.push("E_UNKNOWN_ID")
@@ -200,6 +246,13 @@ fn idem_save(move root: str, move actor: str, move command: str, args: [str], mo
 fn run_command(args: [str]) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.json.Bad, std.Malformed, std.os.Errno } {
     let root = std.sys.Env.var("ZYGO_REPO").unwrap_or(".")
     let actor = std.sys.Env.var("ZYGO_ACTOR").unwrap_or("agent:local")
+    // C12: the policy is enforced where the operation happens, not by the client
+    let pol = read_policy(root.clone())?
+    let need = command_role(args)
+    let have = policy_role(pol, actor.clone())
+    if role_rank(have.clone()) < role_rank(need.clone()) {
+        return error_json_objs("E_POLICY_DENIED", vec1(actor.clone()), "actor role \"$have\" cannot run ${args[0]} (needs $need)", "an admin can grant: zygo policy set --grant <actor>=<role>", false)
+    }
     match args[0] {
         "init" => {
             let repo = init_repo(root)?
@@ -254,6 +307,18 @@ fn run_command(args: [str]) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Rand
             .Some(hit) => hit,
             .None => { let r = cmd_snapshot(root.clone(), actor.clone(), args)?; idem_save(root, actor, "snapshot", args, r)? },
         },
+        "conflict" => match idem_check(root.clone(), actor.clone(), "conflict", args)? {
+            .Some(hit) => hit,
+            .None => { let r = cmd_conflict(root.clone(), actor.clone(), args)?; idem_save(root, actor, "conflict", args, r)? },
+        },
+        "annotate" => match idem_check(root.clone(), actor.clone(), "annotate", args)? {
+            .Some(hit) => hit,
+            .None => { let r = cmd_annotate(root.clone(), actor.clone(), args)?; idem_save(root, actor, "annotate", args, r)? },
+        },
+        "policy" => match idem_check(root.clone(), actor.clone(), "policy", args)? {
+            .Some(hit) => hit,
+            .None => { let r = cmd_policy(root.clone(), actor.clone(), args)?; idem_save(root, actor, "policy", args, r)? },
+        },
         "cat" => cmd_cat(root, args)?,
         _ => error_json("E_INVALID_ARG", "unknown command", "run: zygo help --json", false),
     }
@@ -270,6 +335,21 @@ fn flag(args: [str], name: str) -> Option<str> {
         i += 1
     }
     .None
+}
+
+// repeatable flag: every value given after <name>, in order
+fn flags(args: [str], name: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    let i = 1u64
+    while i + 1 < args.len() {
+        if args[i] == name {
+            out.push(args[i + 1].clone())
+            i += 2
+        } else {
+            i += 1
+        }
+    }
+    out
 }
 
 pub enum MaybeChange {
@@ -305,10 +385,12 @@ fn fence_check(root: str, id: str) -> Option<str> needs { std.sys.Fs } fails { s
 fn cmd_new(move root: str, move actor: str, args: [str]) -> str needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.json.Bad, std.Malformed, std.os.Errno } {
     let parents_s = flag(args, "--parents").unwrap_or("")
     let intent = flag(args, "--intent").unwrap_or("")
+    let why = flag(args, "--why").unwrap_or("")
+    let refs = flags(args, "--ref")
     let reason = flag(args, "--reason").unwrap_or("new change")
     let parents = if parents_s.len() == 0 { Vec.new<str>() } else { parents_s.split(",") }
     let id = random_change_id()?
-    let ch = Change { id: id.clone(), parents, intent, tree: Map.new<str, str>(), abandoned: false }
+    let ch = Change { id: id.clone(), parents, intent, tree: Map.new<str, str>(), abandoned: false, why, refs }
     let json = std.json.encode(ch)
     put_object(root.clone(), id.clone(), json.clone())?
     append_op(root, actor, "new", vec1(id.clone()), "", json, reason)?
@@ -327,6 +409,9 @@ fn cmd_describe(move root: str, move actor: str, args: [str]) -> str needs { std
     match fence_check(root.clone(), id.clone())? { .Some(e) => return e, .None => {} }
     let ch: Change = std.json.decode(before.clone())?
     ch.intent = msg
+    match flag(args, "--why") { .Some(w) => { ch.why = w }, .None => {} }
+    let refs = flags(args, "--ref")
+    if refs.len() > 0 { ch.refs = refs }
     let after = std.json.encode(ch)
     put_object(root.clone(), id.clone(), after.clone())?
     append_op(root, actor, "describe", vec1(id.clone()), before, after, "describe")?
@@ -338,6 +423,10 @@ fn cmd_put(move root: str, move actor: str, args: [str]) -> str needs { std.sys.
     let id = args[1].clone()
     let path = args[2].clone()
     let content = args[3].clone()
+    let pol = read_policy(root.clone())?
+    if path_protected(pol, path.clone()) && role_rank(policy_role(pol, actor.clone())) < role_rank("admin") {
+        return error_json_objs("E_POLICY_DENIED", vec1(path.clone()), "path is protected — only an admin role may write it", "an admin can grant: zygo policy set --grant <actor>=admin", false)
+    }
     let before = match load_change(root.clone(), id.clone())? {
         .Found { ch } => std.json.encode(ch),
         .Bad { json } => return json,
@@ -352,6 +441,23 @@ fn cmd_put(move root: str, move actor: str, args: [str]) -> str needs { std.sys.
     put_object(root.clone(), id.clone(), after.clone())?
     append_op(root, actor, "put", clone_str_vec(args), before, after, "put")?
     std.json.encode(PutOut { version: WIRE, change: id, path, content_id: cid })
+}
+
+// cache a join's derived objects (content-derived; not op-log mutations).
+// A conflict's work-item fields (owner, status) are not derived — keep them.
+fn cache_join(root: str, jr: JoinResult) -> () needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    put_object(root.clone(), jr.state.id.clone(), std.json.encode(jr.state))?
+    for cf in jr.conflicts.view_of() {
+        let owner = ""
+        let status = "open"
+        if object_exists(root.clone(), cf.id.clone())? {
+            let old: Conflict = std.json.decode(get_object(root.clone(), cf.id.clone())?)?
+            owner = old.owner.clone()
+            status = old.status.clone()
+        }
+        let kept = Conflict { id: cf.id.clone(), change_a: cf.change_a.clone(), change_b: cf.change_b.clone(), path: cf.path.clone(), r#region: cf.r#region.clone(), content_a: cf.content_a.clone(), content_b: cf.content_b.clone(), owner, status }
+        put_object(root.clone(), cf.id.clone(), std.json.encode(kept))?
+    }
 }
 
 fn cmd_join(root: str, args: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
@@ -374,11 +480,7 @@ fn cmd_join(root: str, args: [str]) -> str needs { std.sys.Fs } fails { std.sys.
         resolutions.push(r)
     }
     let jr = join(changes, resolutions.view_of())
-    // cache derived objects (content-derived; not op-log mutations)
-    put_object(root.clone(), jr.state.id.clone(), std.json.encode(jr.state))?
-    for cf in jr.conflicts.view_of() {
-        put_object(root.clone(), cf.id.clone(), std.json.encode(cf))?
-    }
+    cache_join(root.clone(), jr)?
     std.json.encode(JoinOut { version: WIRE, state: jr.state, conflicts: jr.conflicts })
 }
 
@@ -469,6 +571,7 @@ fn cmd_candidate(move root: str, move actor: str, args: [str]) -> str needs { st
         resolutions.push(r)
     }
     let jr = join(changes, resolutions.view_of())
+    cache_join(root.clone(), jr)?
     let cd = Candidate { id: candidate_id(base.clone(), ids.view_of()), base, changes: ids, state_id: jr.state.id.clone() }
     let json = std.json.encode(cd)
     put_object(root.clone(), cd.id.clone(), json.clone())?
@@ -505,6 +608,114 @@ fn cmd_query_evidence(root: str, move state_id: str) -> str needs { std.sys.Fs }
         if ev.state_id == state_id { out.push(ev) }
     }
     std.json.encode(EvidenceListOut { version: WIRE, state_id, evidence: out })
+}
+
+fn conflict_resolved(root: str, cf_id: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    for rid in list_ids(root, "rs_")?.view_of() {
+        let r: Resolution = std.json.decode(get_object(root.clone(), rid.clone())?)?
+        if r.conflict == cf_id && !r.superseded { return true }
+    }
+    false
+}
+
+// conflict as a work item (C3): named, assignable, dating via the op log, closable.
+fn cmd_conflict(move root: str, move actor: str, args: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    let usage = "usage: zygo conflict list | assign <cf_id> --owner <actor> | close <cf_id>"
+    if args.len() < 2 { return error_json("E_INVALID_ARG", usage, "run: zygo help --json", false) }
+    match args[1] {
+        "list" => {
+            let out = Vec.new<ConflictView>()
+            for cf_id in list_ids(root.clone(), "cf_")?.view_of() {
+                let cf: Conflict = std.json.decode(get_object(root.clone(), cf_id.clone())?)?
+                let resolved = conflict_resolved(root.clone(), cf.id.clone())?
+                let status = if resolved && cf.status == "closed" { "closed" } else if resolved { "resolved" } else { "open" }
+                out.push(ConflictView { version: WIRE, id: cf.id, change_a: cf.change_a, change_b: cf.change_b, path: cf.path, owner: cf.owner, status, resolved })
+            }
+            std.json.encode(ConflictListOut { version: WIRE, conflicts: out })
+        }
+        "assign" => {
+            if args.len() < 3 { return error_json("E_INVALID_ARG", usage, "run: zygo help --json", false) }
+            let cf_id = args[2].clone()
+            let owner = flag(args, "--owner").unwrap_or("")
+            if owner.len() == 0 { return error_json("E_INVALID_ARG", "conflict assign requires --owner <actor>", "run: zygo help --json", false) }
+            if !object_exists(root.clone(), cf_id.clone())? { return error_json_objs("E_UNKNOWN_ID", vec1(cf_id), "no such conflict — run zygo join first", "run: zygo conflict list", false) }
+            let before = get_object(root.clone(), cf_id.clone())?
+            let cf: Conflict = std.json.decode(before.clone())?
+            cf.owner = owner
+            let after = std.json.encode(cf)
+            put_object(root.clone(), cf_id.clone(), after.clone())?
+            append_op(root, actor, "conflict assign", clone_str_vec(args), before, after, "conflict assign")?
+            std.json.encode(ConflictOut { version: WIRE, conflict: cf })
+        }
+        "close" => {
+            if args.len() < 3 { return error_json("E_INVALID_ARG", usage, "run: zygo help --json", false) }
+            let cf_id = args[2].clone()
+            if !object_exists(root.clone(), cf_id.clone())? { return error_json_objs("E_UNKNOWN_ID", vec1(cf_id), "no such conflict — run zygo join first", "run: zygo conflict list", false) }
+            if !conflict_resolved(root.clone(), cf_id.clone())? {
+                return error_json_objs("E_INVALID_ARG", vec1(cf_id.clone()), "conflict is not resolved — choose a content first", "run: zygo resolve <cf_id> <content_id>", false)
+            }
+            let before = get_object(root.clone(), cf_id.clone())?
+            let cf: Conflict = std.json.decode(before.clone())?
+            cf.status = "closed"
+            let after = std.json.encode(cf)
+            put_object(root.clone(), cf_id.clone(), after.clone())?
+            append_op(root, actor, "conflict close", clone_str_vec(args), before, after, "conflict close")?
+            std.json.encode(ConflictOut { version: WIRE, conflict: cf })
+        }
+        _ => error_json("E_INVALID_ARG", usage, "run: zygo help --json", false),
+    }
+}
+
+// annotations anchor to (change id, content id), never to a line number.
+fn cmd_annotate(move root: str, move actor: str, args: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    if args.len() < 3 { return error_json("E_INVALID_ARG", "usage: zygo annotate <change> <path> --body <text>", "run: zygo help --json", false) }
+    let id = args[1].clone()
+    let path = args[2].clone()
+    let body = flag(args, "--body").unwrap_or("")
+    if body.len() == 0 { return error_json("E_INVALID_ARG", "annotate requires --body <text>", "run: zygo help --json", false) }
+    let ch = match load_change(root.clone(), id.clone())? {
+        .Found { ch } => ch,
+        .Bad { json } => return json,
+    }
+    let cid = match ch.tree.lookup(path.clone()) {
+        .Some(c) => c,
+        .None => return error_json_objs("E_UNKNOWN_ID", vec1(path), "no such path in this change", "run: zygo query change <id>", false),
+    }
+    let an = Annotation { id: annotation_id(id.clone(), cid.clone(), body.clone(), actor.clone()), change: id, content_id: cid, body, actor: actor.clone(), superseded: false }
+    let json = std.json.encode(an)
+    put_object(root.clone(), an.id.clone(), json.clone())?
+    append_op(root, actor, "annotate", clone_str_vec(args), "", json, "annotate")?
+    std.json.encode(AnnotationOut { version: WIRE, annotation: an })
+}
+
+// policy: roles read < write < land < admin, grants, protected paths (C12, §8).
+fn cmd_policy(move root: str, move actor: str, args: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    let usage = "usage: zygo policy show | set [--default-role <role>] [--grant <actor>=<role>]... [--protect <prefix>]..."
+    if args.len() < 2 { return error_json("E_INVALID_ARG", usage, "run: zygo help --json", false) }
+    match args[1] {
+        "show" => std.json.encode(PolicyOut { version: WIRE, policy: read_policy(root)? }),
+        "set" => {
+            let before = std.json.encode(read_policy(root.clone())?)
+            let default_role = flag(args, "--default-role").unwrap_or("admin")
+            if role_rank(default_role.clone()) == 0 { return error_json_objs("E_INVALID_ARG", vec1(default_role), "unknown role", "roles: read, write, land, admin", false) }
+            let grants = Vec.new<Grant>()
+            for g in flags(args, "--grant").view_of() {
+                let parts = g.split("=")
+                if parts.len() != 2 { return error_json_objs("E_INVALID_ARG", vec1(g.clone()), "--grant takes <actor>=<role>", "e.g. --grant agent:lander=land", false) }
+                let ga = parts.get_cloned(0).unwrap_or("")
+                let gr = parts.get_cloned(1).unwrap_or("")
+                if ga.len() == 0 || role_rank(gr.clone()) == 0 { return error_json_objs("E_INVALID_ARG", vec1(g.clone()), "--grant takes <actor>=<role> (roles: read, write, land, admin)", "e.g. --grant agent:lander=land", false) }
+                grants.push(Grant { actor: ga, role: gr })
+            }
+            let protected_paths = flags(args, "--protect")
+            let pol = Policy { default_role, grants, protected_paths }
+            let after = std.json.encode(pol)
+            put_object(root.clone(), POLICY_ID.clone(), after.clone())?
+            append_op(root, actor, "policy set", clone_str_vec(args), before, after, "policy set")?
+            std.json.encode(PolicyOut { version: WIRE, policy: pol })
+        }
+        _ => error_json("E_INVALID_ARG", usage, "run: zygo help --json", false),
+    }
 }
 
 fn cmd_status(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
@@ -565,11 +776,20 @@ fn cmd_undo(move root: str, move actor: str, args: [str]) -> str needs { std.sys
             let op = append_op(root.clone(), actor, "undo", vec1(target.id.clone()), orig_after, new_json, "undo ${target.id}")?
             std.json.encode(UndoOut { version: WIRE, undone: target.id, op: op.id })
         }
-        "describe" | "put" | "snapshot" => {
+        "describe" | "put" | "snapshot" | "conflict assign" | "conflict close" | "policy set" => {
             // inverse: restore the object's prior JSON (orig_before)
-            let ch: Change = std.json.decode(orig_before.clone())?
-            put_object(root.clone(), ch.id.clone(), orig_before.clone())?
+            let obj: IdOnly = std.json.decode(orig_before.clone())?
+            put_object(root.clone(), obj.id.clone(), orig_before.clone())?
             let op = append_op(root.clone(), actor, "undo", vec1(target.id.clone()), orig_after, orig_before, "undo ${target.id}")?
+            std.json.encode(UndoOut { version: WIRE, undone: target.id, op: op.id })
+        }
+        "annotate" => {
+            // annotation records are append-only: undo supersedes, never deletes
+            let an: Annotation = std.json.decode(orig_after.clone())?
+            an.superseded = true
+            let new_json = std.json.encode(an)
+            put_object(root.clone(), an.id.clone(), new_json.clone())?
+            let op = append_op(root.clone(), actor, "undo", vec1(target.id.clone()), orig_after, new_json, "undo ${target.id}")?
             std.json.encode(UndoOut { version: WIRE, undone: target.id, op: op.id })
         }
         "resolve" => {
@@ -595,7 +815,7 @@ fn cmd_undo(move root: str, move actor: str, args: [str]) -> str needs { std.sys
 }
 
 fn cmd_query(root: str, args: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
-    let usage = "usage: zygo query not-landed | unlanded | state <st_id> | change <id>"
+    let usage = "usage: zygo query not-landed | unlanded | evidence <st_id> | state <st_id> | change <id> | annotations <change> | landed-trace <cd_id|change>"
     if args.len() < 2 { return error_json("E_INVALID_ARG", usage, "run: zygo help --json", false) }
     match args[1] {
         "not-landed" => {
@@ -642,6 +862,80 @@ fn cmd_query(root: str, args: [str]) -> str needs { std.sys.Fs } fails { std.sys
                 .Found { ch } => std.json.encode(ChangeOut { version: WIRE, change: ch }),
                 .Bad { json } => json,
             }
+        }
+        "annotations" => {
+            if args.len() < 3 { return error_json("E_INVALID_ARG", usage, "run: zygo help --json", false) }
+            let id = args[2].clone()
+            let ch = match load_change(root.clone(), id.clone())? {
+                .Found { ch } => ch,
+                .Bad { json } => return json,
+            }
+            let path = flag(args, "--path").unwrap_or("")
+            let want = ""
+            if path.len() > 0 {
+                match ch.tree.lookup(path.clone()) {
+                    .Some(c) => { want = c.clone() }
+                    .None => return error_json_objs("E_UNKNOWN_ID", vec1(path), "no such path in this change", "run: zygo query change <id>", false),
+                }
+            }
+            let out = Vec.new<Annotation>()
+            for aid in list_ids(root.clone(), "an_")?.view_of() {
+                let an: Annotation = std.json.decode(get_object(root.clone(), aid.clone())?)?
+                if an.change == id && (want.len() == 0 || an.content_id == want) { out.push(an) }
+            }
+            std.json.encode(AnnotationsOut { version: WIRE, change: id, annotations: out })
+        }
+        "landed-trace" => {
+            // Gate E: for a candidate (or change), which set was tested, by whom,
+            // with what result, on which state id — and did it land.
+            if args.len() < 3 { return error_json("E_INVALID_ARG", usage, "run: zygo help --json", false) }
+            let id = args[2].clone()
+            let meta = read_meta(root.clone())?
+            let changes = Vec.new<Change>()
+            let candidate = ""
+            let state_id = ""
+            if id.starts_with("cd_") {
+                if !object_exists(root.clone(), id.clone())? { return error_json_objs("E_UNKNOWN_ID", vec1(id.clone()), "no such candidate", "run: zygo candidate new ...", false) }
+                let cd: Candidate = std.json.decode(get_object(root.clone(), id.clone())?)?
+                candidate = id.clone()
+                state_id = cd.state_id.clone()
+                for cid in cd.changes.view_of() {
+                    match load_change(root.clone(), cid.clone())? {
+                        .Found { ch } => changes.push(ch),
+                        .Bad { json } => return json,
+                    }
+                }
+            } else {
+                match load_change(root.clone(), id.clone())? {
+                    .Found { ch } => {
+                        let for_join = Vec.new<Change>()
+                        for_join.push(ch.clone())
+                        changes.push(ch)
+                        let rs_ids = list_ids(root.clone(), "rs_")?
+                        let resolutions = Vec.new<Resolution>()
+                        for rid in rs_ids.view_of() {
+                            let r: Resolution = std.json.decode(get_object(root.clone(), rid.clone())?)?
+                            resolutions.push(r)
+                        }
+                        let jr = join(for_join, resolutions.view_of())
+                        state_id = jr.state.id.clone()
+                    }
+                    .Bad { json } => return json,
+                }
+            }
+            let evidence = Vec.new<Evidence>()
+            for ev_id in list_ids(root.clone(), "ev_")?.view_of() {
+                let ev: Evidence = std.json.decode(get_object(root.clone(), ev_id.clone())?)?
+                if ev.state_id == state_id { evidence.push(ev) }
+            }
+            let landings = Vec.new<LandingEntry>()
+            for o in list_ops(root.clone())?.view_of() {
+                if o.command == "land" && o.args.contains(id.clone()) {
+                    landings.push(LandingEntry { op: o.id.clone(), actor: o.actor.clone(), time_ns: o.time_ns })
+                }
+            }
+            let landed = meta.landed.contains(id.clone())
+            std.json.encode(LandedTraceOut { version: WIRE, id, candidate, state_id, landed, changes, evidence, landings })
         }
         _ => error_json("E_INVALID_ARG", usage, "run: zygo help --json", false),
     }
@@ -727,7 +1021,11 @@ fn cmd_snapshot(move root: str, move actor: str, args: [str]) -> str needs { std
     if !std.sys.Fs.exists(dir)? { return error_json_objs("E_UNKNOWN_ID", vec1("ws_${slug}"), "no such workspace — run: zygo checkout <slug> <target>", "run: zygo help --json", false) }
     let files = Vec.new<str>()
     walk_files(dir, "", mut files)?
+    let pol = read_policy(root.clone())?
     for f in files.view_of() {
+        if path_protected(pol, f.clone()) && role_rank(policy_role(pol, actor.clone())) < role_rank("admin") {
+            return error_json_objs("E_POLICY_DENIED", vec1(f.clone()), "path is protected — only an admin role may write it", "an admin can grant: zygo policy set --grant <actor>=admin", false)
+        }
         let bytes = std.sys.Fs.read(std.path.join(dir, f.clone()))?
         let cid = content_id(bytes.view_of())
         put_content(root.clone(), cid.clone(), bytes.view_of())?

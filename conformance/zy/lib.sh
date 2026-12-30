@@ -2,7 +2,7 @@
 # Shared helpers for the zygote-native conformance suite (conformance/zy/).
 # Adapter: the zygo binary itself. Set ZYG=/path/to/zygo to point elsewhere.
 set -euo pipefail
-HERE="$(cd "$(dirname "$0")" && pwd)"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ZYG=${ZYG:-"$HERE/../../zygo"}
 export ZYGO_ACTOR=${ZYGO_ACTOR:-agent:conformance}
 

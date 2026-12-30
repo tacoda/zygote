@@ -60,6 +60,15 @@ pub fn write_meta(move root: str, move meta: RepoMeta) needs { std.sys.Fs } fail
     std.sys.Fs.write_atomic(std.path.join(sdir(root), "repo.json"), std.bytes.of_str(std.json.encode(meta)))?
 }
 
+// the policy is a singleton object under the reserved id "policy" (C12, §8).
+// Absent = the default policy (default_role admin) = unrestricted local mode.
+pub const POLICY_ID: str = "policy"
+
+pub fn read_policy(root: str) -> Policy needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    if !object_exists(root.clone(), POLICY_ID.clone())? { return Policy { default_role: "admin", grants: Vec.new<Grant>(), protected_paths: Vec.new<str>() } }
+    std.json.decode(get_object(root, POLICY_ID)?)?
+}
+
 pub fn put_object(move root: str, move id: str, move json: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.write_atomic(std.path.join(odir(root), "${id}.json"), std.bytes.of_str(json))?
 }

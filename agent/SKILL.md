@@ -36,7 +36,20 @@ zygo query unlanded                                               # not landed +
 If `join`/`query unlanded` shows a `cf_...` conflict touching your change:
 `zygo resolve <cf_id> <content_id>` (choose one of the pair's two
 `content_*` values from the conflict object). Resolutions are pair-keyed and
-never reappear.
+never reappear. `zygo conflict list` shows each conflict as a work item
+(owner, status open/resolved/closed); `conflict assign <cf_id> --owner <actor>`
+assigns it; `conflict close <cf_id>` needs a resolution first.
+
+Record intent with `new --intent <summary> --why <text> --ref <ref>...` or
+`describe <change> --message <summary> --why <text> --ref <ref>...`. Annotate
+a change's content with `zygo annotate <change> <path> --body <text>` (the
+anchor is (change, content id), never a line); read with
+`zygo query annotations <change> [--path <p>]`.
+
+When a policy object exists, `land` needs the `land` role and protected path
+prefixes need `admin`; otherwise the answer is `E_POLICY_DENIED`. Inspect with
+`zygo policy show`. After a landing, `zygo query landed-trace <cd_id|change>`
+shows the tested set, evidence, and who landed it.
 
 ## Never
 

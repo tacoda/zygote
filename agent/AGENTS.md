@@ -22,17 +22,32 @@ evidence · landing · operation · actor**.
    `agent:local`). Everything else is a command argument.
 4. **Idempotent mutations.** Pass `--key <unique-key>` to any mutation
    (`new`, `describe`, `put`, `resolve`, `land`, `undo`, `workspace`,
-   `checkout`, `snapshot`). A retry after a timeout with the same key replays
-   the recorded result instead of re-applying.
+   `checkout`, `snapshot`, `candidate`, `evidence`, `conflict`, `annotate`,
+   `policy`). A retry after a timeout with the same key replays the recorded
+   result instead of re-applying.
 5. **Non-interactive.** Nothing prompts, no editor, no pager. If a command
    would need input, it fails with `E_INVALID_ARG` and a hint.
 6. **Never touch the landed set.** Landing is the integrator's job:
-   `zygo land <change>`. Rewriting a landed change answers `E_IMMUTABLE`.
-   Agents never run git commands; the git bridge is server-side.
+   `zygo land <change|cd_id>`. Rewriting a landed change answers `E_IMMUTABLE`.
+   When a policy object exists, landing needs the `land` role and writes to
+   protected path prefixes need `admin`; otherwise the answer is
+   `E_POLICY_DENIED`. Agents never run git commands; the git bridge is
+   server-side.
 7. **Undo is safe.** `zygo undo [op_seq]` reverses via the operation log and
    never destroys content (tombstones/supersede only).
 8. **Inspect everything.** `zygo status`, `zygo log`, `zygo query unlanded`,
-   `zygo query change <id>`, `zygo query state <st_id>`, `zygo diff <a> <b>`.
+   `zygo query change <id>`, `zygo query state <st_id>`, `zygo diff <a> <b>`,
+   `zygo conflict list`, `zygo query annotations <change>`, `zygo policy show`,
+   `zygo query landed-trace <cd_id|change>`.
+9. **Intents are structured.** `new`/`describe` take `--message`/`--intent`
+   (summary, mandatory), `--why` and repeatable `--ref`; all of them stay on
+   the change object.
+10. **Conflicts are work items.** `zygo conflict list` shows owner and status
+    (open | resolved | closed); `zygo conflict assign <cf_id> --owner <actor>`;
+    `zygo conflict close <cf_id>` needs an active resolution first.
+11. **Annotate content, not lines.** `zygo annotate <change> <path> --body
+    <text>` anchors to (change, content id). Read them with
+    `zygo query annotations <change> [--path <p>]`; undo supersedes.
 
 ## The one query you will use most
 
@@ -56,7 +71,10 @@ zygo snapshot "$C" ws1                             # snapshot back into the chan
 zygo join "$C"                                       # state id + conflicts
 zygo query unlanded                                  # what is not landed, what conflicts
 # resolve conflicts with: zygo resolve <cf_id> <content_id>
-# the integrator lands:   zygo land "$C"
+# conflicts as work items: zygo conflict list | assign | close
+# annotate content:        zygo annotate "$C" path --body "note"
+# the integrator lands:    zygo land "$C"  (or a candidate cd_...)
+zygo query landed-trace "$CD"                        # what was tested, by whom, on which state
 ```
 
 See `agent/examples.md` for ten worked examples and `agent/SKILL.md` for the

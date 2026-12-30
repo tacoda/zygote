@@ -18,12 +18,13 @@ candidate · evidence · landing · operation · actor.
 | state | `st_` + 64 hex, blake3 of the canonical state encoding | first 12 | content-derived, immutable value (M1) |
 | operation | `op_<seq>_<8hex>` | `op_<seq>` | seq monotonic per repo; hash covers actor+command+args+before/after |
 | workspace | `ws_<slug>` | as-is | disposable view; owner actor + lease |
-| conflict | `cf_` + 16 hex blake3(change_a, change_b, path, region) | first 8 | **pair-keyed** — a value in stored state, not an error (M6) |
+| conflict | `cf_` + 16 hex blake3(change_a, change_b, path, region) | first 8 | **pair-keyed** — a value in stored state, not an error (M6); also a work item: `owner`, `status` (C3) |
 | resolution | `rs_` + 16 hex blake3(conflict_id, result) | first 8 | applies to that pair of changes everywhere, forever (M7) |
 | candidate | `cd_` + 12 hex | first 8 | named set of change ids + base + computed state_id |
 | evidence | `ev_` + 12 hex | first 8 | keyed by state_id — valid only for that state (C4) |
 | landing | integer seq | `#<n>` | append-only, one writer (C2, O9) |
-| annotation | anchored to (change_id, content_id) | — | never to a line number |
+| annotation | `an_` + 12 hex blake3(change, content_id, body, actor) | first 8 | anchored to (change, content), never to a line number |
+| policy | `policy` (singleton object) | — | grants actor → role (read < write < land < admin), protected path prefixes; absent = default admin (unrestricted local mode) |
 
 ## 2. Operations — total, idempotent, non-interactive (C4–C6)
 
@@ -33,14 +34,17 @@ safe (C4). Every call names its actor (C12). No editor, pager, prompt, TTY.
 | Operation | Arguments (all explicit — C5) | Effect |
 |---|---|---|
 | `new` | parents, intent? | creates a change; working copy snapshots into it (O4) |
-| `describe` | change, message | sets intent record (C5: intent is mandatory, structured) |
+| `describe` | change, message, why?, refs? | sets the structured intent record (C5): summary (mandatory), why, refs |
 | `join` | set of changes S | computes state `join(S)` — always exists (M4) |
 | `resolve` | conflict, result | creates a resolution bound to the conflict's change pair |
+| `conflict list/assign/close` | conflict, owner? | the conflict as a work item: owner, status (open/resolved/closed); close needs an active resolution |
+| `annotate` | change, path, body | appends an annotation anchored to (change id, content id) — never a line |
+| `policy show/set` | grants, default role, protected prefixes | writes the singleton policy; enforced at dispatch before the command runs (C12) |
 | `land` | candidate, evidence | integrator only; appends to landed set (O9) |
 | `undo` | op? | reverses via the operation log (O3); never destructive |
 | `workspace add/remove` | workspace, rev, lease | disposable views per agent (C1) |
 | `evidence record` | state_id, check, verdict, log ref | append-only; agents can create, never edit (C4) |
-| `query` | revset/ids | JSON answer — e.g. "not landed yet" is one query (I5) |
+| `query` | revset/ids | JSON answer — e.g. "not landed yet" is one query (I5); `landed-trace <cd_id|change>` joins candidate + evidence + landings for Gate E |
 | `export-git` | state | bridge: writes a git branch (import/export, mirrors) |
 | `version --json` / `help --json` | — | first call every agent makes (C8, C9) |
 
@@ -86,7 +90,7 @@ safe (C4). Every call names its actor (C12). No editor, pager, prompt, TTY.
 |---|---|---|
 | `E_IMMUTABLE` | object is under the fence (trunk/landed) | no |
 | `E_UNKNOWN_ID` | no such change/state/operation | no |
-| `E_POLICY_DENIED` | actor role lacks the op (server-side ACL) | no |
+| `E_POLICY_DENIED` | actor role lacks the op, or the path is protected (C12; enforced in local mode by the policy object) | no |
 | `E_INVALID_ARG` | malformed id/args/schema | no |
 | `E_STALE_STATE` | candidate's state_id ≠ the state that was tested — a query result, not a failure | yes |
 
