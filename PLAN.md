@@ -248,7 +248,7 @@ wedged repos, every action undoable.
 
 The thing that makes the rest testable.
 
-- [ ] `MODEL.md`: objects, operations, ids, invariants, algebra laws
+- [x] `MODEL.md`: objects, operations, ids, invariants, algebra laws
 - [ ] `conformance/`: the tests from `PROPERTIES.md` §7, runnable against any
       implementation (first against a jj adapter, later against Zygote)
 - [ ] id formats, wire schema, error-code table

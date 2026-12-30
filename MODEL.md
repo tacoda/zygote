@@ -1,0 +1,108 @@
+# MODEL.md — Zygote v1 (Phase 1 spec)
+
+The contract every implementation runs the conformance suite against
+(PROPERTIES.md §7). First target: a jj adapter (Gate B — jj must score 11/12,
+the miss being pair-keyed conflict identity). Then `zygote-core` in Blood.
+
+Vocabulary is fixed (C1): state · change · workspace · conflict · resolution ·
+candidate · evidence · landing · operation · actor.
+
+---
+
+## 1. Objects and id formats
+
+| Object | Id format | Short form | Notes |
+|---|---|---|---|
+| actor | `agent:<id>` / `human:<id>` / `service:<id>` | as-is | local mode: env/arg; server mode: from auth, never the client (C12) |
+| change | 32 lowercase hex (128-bit, random at creation) | first 8 | survives rewrite, move, reparenting (M9); rewrite links predecessor → successor (M8) |
+| state | `st_` + 64 hex, blake3 of the canonical state encoding | first 12 | content-derived, immutable value (M1) |
+| operation | `op_<seq>_<8hex>` | `op_<seq>` | seq monotonic per repo; hash covers actor+command+args+before/after |
+| workspace | `ws_<slug>` | as-is | disposable view; owner actor + lease |
+| conflict | `cf_` + 16 hex blake3(change_a, change_b, path, region) | first 8 | **pair-keyed** — a value in stored state, not an error (M6) |
+| resolution | `rs_` + 16 hex blake3(conflict_id, result) | first 8 | applies to that pair of changes everywhere, forever (M7) |
+| candidate | `cd_` + 12 hex | first 8 | named set of change ids + base + computed state_id |
+| evidence | `ev_` + 12 hex | first 8 | keyed by state_id — valid only for that state (C4) |
+| landing | integer seq | `#<n>` | append-only, one writer (C2, O9) |
+| annotation | anchored to (change_id, content_id) | — | never to a line number |
+
+## 2. Operations — total, idempotent, non-interactive (C4–C6)
+
+Every mutation takes an explicit idempotency key; a retry after a timeout is
+safe (C4). Every call names its actor (C12). No editor, pager, prompt, TTY.
+
+| Operation | Arguments (all explicit — C5) | Effect |
+|---|---|---|
+| `new` | parents, intent? | creates a change; working copy snapshots into it (O4) |
+| `describe` | change, message | sets intent record (C5: intent is mandatory, structured) |
+| `join` | set of changes S | computes state `join(S)` — always exists (M4) |
+| `resolve` | conflict, result | creates a resolution bound to the conflict's change pair |
+| `land` | candidate, evidence | integrator only; appends to landed set (O9) |
+| `undo` | op? | reverses via the operation log (O3); never destructive |
+| `workspace add/remove` | workspace, rev, lease | disposable views per agent (C1) |
+| `evidence record` | state_id, check, verdict, log ref | append-only; agents can create, never edit (C4) |
+| `query` | revset/ids | JSON answer — e.g. "not landed yet" is one query (I5) |
+| `export-git` | state | bridge: writes a git branch (import/export, mirrors) |
+| `version --json` / `help --json` | — | first call every agent makes (C8, C9) |
+
+## 3. Invariants
+
+- **I1** The operation log is append-only; concurrent operations form a
+  mergeable branch of the log, never a failed lock (O7).
+- **I2** `state_id` is a pure function of the state's content; application
+  order never changes it (M1).
+- **I3** A conflict is stored, pair-keyed state; it is discovered when a join
+  is computed, not when an agent is stopped (M6).
+- **I4** The landed set grows only by a recorded landing action and cannot be
+  rewritten by an agent; the fence is a server-side rule (O9, A5).
+- **I5** No command destroys content. Deletion is a state that omits
+  something; content stays addressable; GC is by reachability only (O6).
+- **I6** Every mutation records actor, command, args, before/after, time,
+  reason (I8).
+- **I7** The repository is the single source of truth; the working copy is
+  derived and rebuildable (O5).
+- **I8** Deterministic: same inputs + same state → same answer and same ids on
+  any machine (C7).
+
+## 4. Algebra laws (property-tested in Phase 2)
+
+- **L1** join is commutative: `join(A,B) = join(B,A)`.
+- **L2** join is associative: `join(join(A,B),C) = join(A,join(B,C))`.
+- **L3** join is idempotent: `join(A,A) = A`.
+- **L4** `state_id(join(S))` depends only on the *set* S, never on order (M3).
+- **L5** A resolution applies to its conflict pair everywhere, forever (M7).
+- **L6** Rewriting creates a successor and a predecessor link; nothing is
+  deleted by a user command (M8).
+- **L7** *(Phase 7 target)* joins preserve order; undetermined order becomes
+  an explicit conflict, never a silent reorder (M5).
+
+## 5. Wire schema and errors (v1)
+
+- Every read returns JSON carrying `"version": "v1"`. Schemas are versioned;
+  an agent trained on N works on N+1 (I4/C8).
+- Every error is structured:
+  `{ "code", "objects": [ids], "message", "hint", "retryable" }` (I7).
+
+| Code | Meaning | retryable |
+|---|---|---|
+| `E_IMMUTABLE` | object is under the fence (trunk/landed) | no |
+| `E_UNKNOWN_ID` | no such change/state/operation | no |
+| `E_POLICY_DENIED` | actor role lacks the op (server-side ACL) | no |
+| `E_INVALID_ARG` | malformed id/args/schema | no |
+| `E_STALE_STATE` | candidate's state_id ≠ the state that was tested — a query result, not a failure | yes |
+
+## 6. Conformance mapping (PROPERTIES.md §7)
+
+| # | Acceptance test | Exercised via |
+|---|---|---|
+| 1 | overlapping edits → exit 0, conflict stored, repo usable | `join` |
+| 2 | resolution never reappears for the same pair | `resolve` + L5 |
+| 3 | both application orders → same state id | L1–L4 |
+| 4 | no dirty state that blocks the next command | I7, O4 |
+| 5 | delete working tree → fully reconstructible | I7 |
+| 6 | two concurrent processes → both succeed, both logged | I1 |
+| 7 | restore any past state by id | `query` + op log (O3) |
+| 8 | undo last 10 operations | `undo` |
+| 9 | rewrite a landed change → refused | I4, `E_IMMUTABLE` |
+| 10 | "what is not landed yet" → one query | `query(all ~ landed)` |
+| 11 | every read has JSON; nothing prompts | C3, C6 |
+| 12 | no commit unreachable after all of the above | I5 |

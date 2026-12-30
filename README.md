@@ -40,6 +40,7 @@ blood build -o zygo  # native CLI binary
 |---|---|
 | `PLAN.md` | the work plan: product, Kiln integration, phases, gates, name |
 | `PROPERTIES.md` | the properties a VCS for agents must guarantee, with acceptance tests |
+| `MODEL.md` | Phase-1 spec: objects, id formats, operations, invariants, algebra laws, wire errors |
 | `AGENTS.md` | the contract every agent follows in this repo |
 | `bin/zygo` | Phase-0 agent entrypoint (stamps the actor, execs jj) |
 | `docs/jj-workflow.md` | the jj workflow for one change + a git→jj cheat sheet |
