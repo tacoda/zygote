@@ -134,3 +134,17 @@ Never `--ignore-immutable`. Never `zygo op restore` (`undo` only). Never
 ```sh
 bin/zygo git fetch     # update main@origin / trunk()
 ```
+
+## Maintenance (Phase 0 baseline)
+
+The repo is the jj stand-in: keep its op log and store healthy with a timer.
+
+```sh
+bin/zygo-gc               # run `jj util gc` now (default: prune older than 2 weeks)
+bin/zygo-gc --print-timer # print the launchd plist and crontab line to install
+```
+
+The timer is daily at 03:30 local; `--ignore-working-copy` keeps it from
+snapshotting the working copy. `jj sparse set` is intentionally not used: the
+repository is small and each agent workspace is a full checkout, so sparse
+would add a pattern to maintain and buy nothing.

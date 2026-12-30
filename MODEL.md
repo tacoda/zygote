@@ -110,3 +110,25 @@ safe (C4). Every call names its actor (C12). No editor, pager, prompt, TTY.
 | 10 | "what is not landed yet" → one query | `query(all ~ landed)` |
 | 11 | every read has JSON; nothing prompts | C3, C6 |
 | 12 | no commit unreachable after all of the above | I5 |
+
+
+---
+
+## 7. Format and migration policy (Phase 8)
+
+- **Versioned from day one (C8).** `repo.json` and every wire response carry
+  `"version": "v1"`. `zygo version --json` is the first call every agent makes.
+- **Additive within a version.** New JSON fields must have defaults: an old
+  reader ignores unknown fields, and a new reader accepts a missing field.
+  This is how `why`/`refs`, `owner`/`status`, and `superseded` were added
+  without breaking v1.
+- **Breaking changes bump the wire.** Removing or renaming a field, changing
+  an id format or a state-hash encoding input, or changing a lock/op-file
+  layout bumps `WIRE` to the next version. A binary refuses a repository whose
+  `repo.json` version it does not speak (`E_INVALID_ARG`, message names both
+  versions); a breaking change ships a migration step that rewrites the store
+  to the new version.
+- **No silent migration.** `zygo` never rewrites an existing store in place on
+  read. `init` writes the current version.
+- **GC never changes format.** `zygo gc` removes only unreferenced derived
+  state caches (`st_`) and unreferenced content; ids and encodings are stable.

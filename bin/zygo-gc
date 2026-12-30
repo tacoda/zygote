@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# zygo-gc — periodic jj storage maintenance (Phase 0 baseline: the jj util gc timer).
+# Usage:
+#   bin/zygo-gc                 run `jj util gc` now (default: prune older than 2 weeks)
+#   EXPIRE=now bin/zygo-gc      prune eagerly
+#   bin/zygo-gc --print-timer   print the launchd plist and crontab line to install
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+REPO="${ZYGO_REPO:-$(cd "$HERE/.." && pwd)}"
+LABEL="dev.zygote.jj-gc"
+if [ "${1:-}" = "--print-timer" ]; then
+  cat <<EOF
+# macOS launchd: write to ~/Library/LaunchAgents/$LABEL.plist, then
+#   launchctl load ~/Library/LaunchAgents/$LABEL.plist
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$LABEL</string>
+  <key>ProgramArguments</key><array><string>$HERE/zygo-gc</string></array>
+  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>3</integer><key>Minute</key><integer>30</integer></dict>
+</dict></plist>
+# crontab equivalent (daily 03:30):
+30 3 * * * $HERE/zygo-gc
+EOF
+  exit 0
+fi
+exec "$HERE/zygo" -R "$REPO" util gc ${EXPIRE:+--expire "$EXPIRE"} --ignore-working-copy

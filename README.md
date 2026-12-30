@@ -45,11 +45,13 @@ blood build -o zygo  # native CLI binary
 | `MODEL.md` | Phase-1 spec: objects, id formats, operations, invariants, algebra laws, wire errors |
 | `conformance/` | the 12 acceptance tests (PROPERTIES.md §7); `bash conformance/run.sh` — jj scores 11/12 (Gate B) |
 | `package.blood`, `main.blood`, `zygod.blood`, `core.blood`, `store.blood` | the Blood package `zygote`: `zygo` CLI (`zygote.main`) and `zygod` HTTP/JSON service (`zygote.zygod.main`) |
-| `conformance/zygo.sh` helpers: `conformance/run-zygo.sh`, `conformance/delivery.sh`, `conformance/zygod.sh` | 12 acceptance tests; Phase-4 delivery checks; zygod HTTP smoke test |
+| `conformance/run-zygo.sh`, `conformance/delivery.sh`, `conformance/zygod.sh`, `conformance/model.sh`, `conformance/fault.sh`, `conformance/parallel.sh`, `conformance/gc.sh` | 12 acceptance tests; delivery checks; zygod HTTP smoke; model-based, fault-injection, concurrency, GC tests |
+| `bench/zygo-scale.sh`, `bench/last-run-zygo.txt` | scale/latency bench (N changes, C agents) and its last baseline |
 | `bench/jj-baseline.sh` | benchmark skeleton: jj op latencies on a synthetic repo |
 | `AGENTS.md` | the contract every agent follows in this repo |
 | `bin/zygo` | Phase-0 agent entrypoint (stamps the actor, execs jj) |
 | `docs/jj-workflow.md` | the jj workflow for one change + a git→jj cheat sheet |
+| `demo/zygo-project-demo.sh` | end-to-end run on a fresh temporary project (workspace, conflict, resolution, candidate, evidence, policy, land, landed-trace, zygod, undo, gc) |
 | `demo/jj-demo.sh` | reproducible demo of the jj agent workflow |
 | `demo/jj-demo-output.txt` | output of the last demo run |
 
@@ -60,7 +62,7 @@ blood build -o zygo  # native CLI binary
 - [x] Single serialized integrator writes `landed` — procedure in `docs/jj-workflow.md`, demonstrated on `main`
 - [x] `bin/zygo` sets `JJ_USER="agent:<id>"`; `jj op log` is the journal
 - [x] `.gitignore` hygiene; `.jj/` kept out of git via `.git/info/exclude`
-- [ ] `jj sparse set` / `jj util gc` timer
+- [x] `jj util gc` timer: `bin/zygo-gc` (+ `--print-timer`); `jj sparse set` not used (small repo, see `docs/jj-workflow.md`)
 - [x] Agent contract in `AGENTS.md`: no `jj git push`, no `jj op restore`, no `--ignore-immutable`
 
 **Gate A:** 20+ concurrent agent sessions, one repo, zero lost work, zero

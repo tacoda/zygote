@@ -25,18 +25,21 @@ Phases 0–4 are built, tested, and landed on `main` (GitHub `tacoda/zygote`).
 | Gate C — acceptance 1,2,3,5,6,7,8,12 on the engine | **met** | `bash conformance/run-zygo.sh` → **12/12** (`conformance/last-run-zygo.txt`), incl. z02 pair-keyed resolution that jj misses |
 | Gate D — blind agent works from docs alone | **met** | blind-agent run on a fresh repo with only `./zygo` + `agent/AGENTS.md` + `agent/SKILL.md`: task completed end to end; 7 doc/behavior gaps found and fixed (`agent/blind-run.md`) |
 | Gate E — landed change → who tested what, on which state id | **met** | one query: `zygo query landed-trace <cd_id|change>` → candidate, state id, changes, evidence (actor, verdict), landings; `conformance/delivery.sh` PASS |
-| Gate F — one real Kiln repo on Zygote | in progress (Phase 5) | `zygod` HTTP/JSON service built (`zygod.blood`, `conformance/zygod.sh`); Kiln adapter + git bridge next |
+| Gate F — one real Kiln repo on Zygote | Kiln-side work (user) | this repo's part: `zygod` HTTP/JSON service (`zygod.blood`, `conformance/zygod.sh` PASS); adapter/import/git bridge move to the Kiln repo |
+| Gate G — commutation layer | deferred by decision | v1 stops at Phase 4 (see Phase 7) |
 
-Current phase: **Phase 5 (Kiln integration)** — `zygod` HTTP/JSON service built
-(local-only); `vcs = "zygote"` adapter, import, git bridge next. Known limitation
-recorded in Phase 5: Blood std has no TLS; `zygod` is local-only until transport
-security is added.
+Current phase: **complete for this repo (Phases 0–4 + 8).** Phase 5's
+remaining work (Kiln adapter, import, git bridge) is done in the Kiln repo by
+the user; `zygod` (local-only) is here and smoke-tested. Phase 7 is deferred by
+decision. Known limitation: Blood std has no TLS; `zygod` is local-only until
+transport security is added.
 
 Working loop per change: edit in Blood → `blood check && blood test` →
 `blood build -o zygo` + `blood build zygote.zygod.main -o zygod` → `bash
-conformance/run-zygo.sh` + `bash conformance/delivery.sh` + `bash
-conformance/zygod.sh` + `bash agent/examples.sh` → `bin/zygo describe` →
-land (`bookmark set main/landed -r @`, push) — see `docs/jj-workflow.md`.
+conformance/run-all.sh` (12 acceptance tests + delivery + zygod + gc + model +
+fault + 100-agent parallel + examples) → `bin/zygo describe` → land (`bookmark
+set main/landed -r @`, push) — see `docs/jj-workflow.md`. End-to-end demo on a
+temporary project: `bash demo/zygo-project-demo.sh`.
 
 ---
 
@@ -272,7 +275,7 @@ Each phase has a gate. Do not start the next until the gate passes.
 - [x] Single serialized integrator writes `landed` — procedure in `docs/jj-workflow.md`, exercised on every landing
 - [x] Wrapper `bin/zygo` sets `JJ_USER="agent:<id>"`; `jj op log` kept as journal
 - [x] `.gitignore` hygiene; `.jj/` kept out of git via `.git/info/exclude`
-- [ ] `jj sparse set`; `jj util gc` timer
+- [x] `bin/zygo-gc` — `jj util gc` + `--print-timer` (launchd plist / crontab line); `jj sparse set` deliberately not used (small repo, every agent workspace is a full checkout — decision recorded in `docs/jj-workflow.md`)
 - [x] Agent contract in `AGENTS.md`: no `jj git push`, no `jj op restore`, no `--ignore-immutable`
 
 **Gate A:** baseline is operational — repo live on GitHub (`tacoda/zygote`),
@@ -412,10 +415,37 @@ work; rollback tested.
 **Gate G:** acceptance tests 3 and 5 of `PROPERTIES.md` pass on the reference
 workload. If not, stop at Phase 4 — the product stands without it.
 
+**Decision (2026-12-30): v1 stops at Phase 4; Phase 7 is not pursued.**
+Whole-file states are the v0 semantic — two changes that write different
+content for one path conflict, pair-keyed. Acceptance tests 3 (both orders →
+same state id) and 5 (working copy reconstructible) already pass at that
+granularity, and the product stands without line-level commutation. Line-based
+change identity stays a research item for later.
+
 ### Phase 8 — Hardening (continuous)
 
-Crash safety, GC by reachability, concurrent op-log, scale test (100 agents,
-10k changes), format migration policy, versioned CLI contract.
+- [x] **Crash safety:** atomic writes for objects, contents, op files, and
+      meta; `read_meta` reconciles `head` with the op files on disk (an op file
+      is written before repo.json, so a kill between the two cannot lose it).
+      `conformance/fault.sh`: 40 `kill -9` rounds mid-put → repo reopens, head
+      == ops, seqs dense, no dangling content, retrying with the same `--key`
+      converges
+- [x] **GC by reachability:** `zygo gc [--dry-run]` removes only unreferenced
+      derived state caches (`st_`) and content blobs (I5); changes, conflicts,
+      resolutions, candidates, evidence, annotations, operations, policy, and
+      everything reachable from op history are kept; recorded as a `gc` op.
+      `conformance/gc.sh`
+- [x] **Concurrent op-log / 100 agents:** `conformance/parallel.sh` — 100
+      agents create a change and put a file concurrently; 200 ops, dense seqs,
+      every actor distinct, nothing lost. The store lock serializes mutations.
+- [x] **Scale test:** `bench/zygo-scale.sh [N] [C]` — creation rate, read/join
+      latencies, and C concurrent agents; baseline in §9
+      (`bench/last-run-zygo.txt`)
+- [x] **Format migration policy:** MODEL.md §7; a binary refuses a repo whose
+      `repo.json` version it does not speak
+- [x] **Versioned CLI contract:** wire `v1` everywhere; `version --json` first;
+      `help --json` lists every command, argument (including `--key`), and
+      error code; fuzz test drives random argument vectors through dispatch
 
 ---
 
@@ -423,17 +453,22 @@ Crash safety, GC by reachability, concurrent op-log, scale test (100 agents,
 
 A VCS must be verified like a compiler, not like a feature.
 
-- **Conformance suite** (Phase 1) — the contract; every implementation runs it.
-- **Algebra property tests** — join laws, id determinism, commutation, order
-  independence. Random sets of random changes.
-- **Model-based tests** — random operation sequences, compare against a simple
-  reference model (a map of states), check invariants after every step.
-- **Fault injection** — kill mid-operation; the repo must reopen to a
-  consistent state, never half-applied.
-- **Fuzz the parser** — ids, diffs, CLI arguments.
-- **Differential tests of the git bridge** — what Zygote exports and git sees
-  must be the same tree.
-- **Scale tests** — N agents, M changes, latency percentiles.
+- **Conformance suite** (Phase 1) — `conformance/run-zygo.sh` (12/12) +
+  `conformance/delivery.sh` + `conformance/zygod.sh`.
+- **Algebra property tests** — `blood test` (core_tests): join laws L1–L5, id
+  determinism, order independence; random sets of random changes, seeded.
+- **Model-based tests** — `conformance/model.sh` (`model.py`): random
+  new/put/describe/land/undo sequences against a dict-and-list reference
+  model; after every step `status`, `query unlanded`, `log`, `query change`,
+  and `cat` must equal the model; landing is checked as a fence.
+- **Fault injection** — `conformance/fault.sh`: kill -9 mid-operation; the repo
+  must reopen to a consistent state, never half-applied.
+- **Fuzz the parser** — `blood test` “fuzz: random CLI arguments …”: random
+  command lines through `dispatch` must always answer structured JSON.
+- **Differential tests of the git bridge** — deferred with the Kiln-side work
+  (no git bridge in this repo for now).
+- **Scale tests** — `conformance/parallel.sh` (100 concurrent agents) and
+  `bench/zygo-scale.sh` (N changes, C agents, latency medians).
 - **The suite has no human in it.** Anything a test cannot run is not a promise.
 
 ---
@@ -455,15 +490,13 @@ A VCS must be verified like a compiler, not like a feature.
 
 ## 9. Scale and performance targets
 
-| Metric | Target | Measured baseline (2026-12-30, `bench/jj-baseline.sh 50 5`, 50-change synthetic repo, jj 0.48 adapter) |
-|---|---|---|
-| common commands (status, diff, log, describe) | < 50 ms p99 locally | jj: status 13 ms, diff 15 ms, log 18 ms, op log 19 ms median — inside target |
-| join of two states | < 200 ms p99 for repos up to 100k changes | zygo `join` is in-memory over object files; not yet benched at scale |
-| concurrent agents per repo | 100 with no lock contention | store lock serializes mutations (z06 passes); 100-agent run pending (Phase 8) |
-| repository size | define the largest repo to support (Kiln monorepo?) | open |
-| storage overhead vs git | ≤ 2× at rest | open |
-
----
+| Metric | Target | jj baseline (2026-12-30, `bench/jj-baseline.sh 50 5`, 50-change repo) | zygo (2026-12-30, `bench/zygo-scale.sh 200 50`, 200 changes + 50 agents, `bench/last-run-zygo.txt`) |
+|---|---|---|---|
+| common commands (status, diff, log, describe) | < 50 ms p99 locally | status 13 ms, diff 15 ms, log 18 ms, op log 19 ms median — inside target | status 6.6 ms, diff 3.0 ms, log 10.0 ms, query unlanded 9.0 ms median (max 10.4 ms) — inside target |
+| join of two states | < 200 ms p99 for repos up to 100k changes | not benched | join of 8 changes 3.1 ms median at 200 changes; 100k not benched |
+| concurrent agents per repo | 100 with no lock contention | store lock serializes mutations (z06 passes); 100-agent run was pending | 100 agents concurrent new+put PASS (`conformance/parallel.sh`: 200 ops, dense seqs, every actor distinct); 50-agent bench: 100 ops in 0.11 s |
+| repository size | define the largest repo to support (Kiln monorepo?) | open | 200-change run measured; 100k open |
+| storage overhead vs git | ≤ 2× at rest | open | open |
 
 ## 10. Risks
 
@@ -498,13 +531,15 @@ workspace, change, state, join, conflict (pair-keyed), resolution, operation
 log, undo, candidate, evidence, landing, actor, JSON everywhere, one repo.
 No server, no UI. A conformance suite it passes.
 
-**v1 status (2026-12-30): met.** All of the above are implemented and landed;
-`conformance/run-zygo.sh` scores 12/12, `agent/examples.sh` 10/10, property tests
-green to 300 seeds. Remaining before calling it shipped: the Gate D
-blind-agent exercise, Phase 4 polish (`landed-trace`, annotations/ACL), and
-the Phase 0 `jj sparse`/`util gc` timer.
-
-Then Kiln integration in v2.
+**v1 status (2026-12-30): shipped.** All of the above are implemented and
+landed; `conformance/run-zygo.sh` scores 12/12, `agent/examples.sh` 10/10,
+`conformance/delivery.sh` PASS, `conformance/zygod.sh` PASS, `blood test` 13
+passed (property + fuzz + policy tests). Gate D met (`agent/blind-run.md`),
+Phase 4 complete (`landed-trace`, conflict items, annotations, policy/ACL,
+structured intent), Phase 8 hardening closed (fault injection, GC by
+reachability, 100-agent concurrency, scale bench, migration policy). Phase 7
+(commutation) is deferred by decision (see above). Kiln integration lives in
+the Kiln repo.
 
 ---
 

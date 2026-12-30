@@ -1,0 +1,7 @@
+zygo scale: 200 changes in 1.3s (6.7 ms/change: new+put)
+concurrency: 50 agents x (new+put) in 0.11s, all succeeded (agents=50, total changes=250, ops=500)
+  status: median 6.6 ms, max 6.9 ms (n=5)
+  log: median 10.0 ms, max 10.4 ms (n=5)
+  query unlanded: median 9.0 ms, max 9.3 ms (n=5)
+  diff: median 3.0 ms, max 3.2 ms (n=5)
+  join8: median 3.1 ms, max 3.4 ms (n=5)

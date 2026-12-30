@@ -30,3 +30,15 @@ gate (`E_POLICY_DENIED`), and `query landed-trace`. It shares
 table and checks `GET /v1/version`, `POST /v1/exec`, token → actor attribution
 (never from the request), 401/404/400 structured errors, and the policy gate
 over HTTP. Prints `PASS` or `FAIL: reason`.
+
+## Hardening tests (Phase 8, PLAN.md §7)
+
+| Script | What it proves |
+|---|---|
+| `conformance/model.sh` | Model-based: random new/put/describe/land/undo sequences against a dict/list reference model; every query must match the model |
+| `conformance/fault.sh` | Fault injection: 40 `kill -9` rounds mid-put; reopen is consistent (head == ops, dense seqs, no dangling content) and `--key` retries converge |
+| `conformance/parallel.sh` | 100 agents on one repo at once (200 ops), all succeed and are logged under their own actor |
+| `conformance/gc.sh` | GC by reachability: unreferenced state caches and orphan content collected; everything reachable (and op history) kept |
+| `bench/zygo-scale.sh [N] [C]` | Creation rate, read/join latency medians on N changes, and C concurrent agents (`bench/last-run-zygo.txt`) |
+
+`SEED`/`STEPS` tune `model.sh`; `N` tunes `parallel.sh`.

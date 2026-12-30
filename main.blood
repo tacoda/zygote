@@ -202,6 +202,7 @@ pub fn help_json() -> str {
     cmds.push(cmd("conflict", clone_str_vec(["list | assign <cf_id> --owner <actor> | close <cf_id>", "--key", "k"]), "conflicts as work items: owner, status, close (C3)"))
     cmds.push(cmd("annotate", clone_str_vec(["<change>", "<path>", "--body", "text", "--key", "k"]), "anchor a note to (change, content), never a line"))
     cmds.push(cmd("policy", clone_str_vec(["show | set", "--default-role", "--grant <actor>=<role>", "--protect <prefix>", "--key", "k"]), "roles read<write<land<admin, protected paths (C12)"))
+    cmds.push(cmd("gc", clone_str_vec(["--dry-run"]), "collect unreachable derived caches and unreferenced content (I5)"))
     let codes = Vec.new<str>()
     codes.push("E_IMMUTABLE")
     codes.push("E_UNKNOWN_ID")
@@ -256,6 +257,13 @@ fn idem_save(move root: str, move actor: str, move command: str, args: [str], mo
 }
 
 fn run_command_in(move root: str, move actor: str, args: [str]) -> str needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.json.Bad, std.Malformed, std.os.Errno } {
+    // C8: refuse a repository whose format is newer than this binary's wire
+    if repo_exists(root.clone())? {
+        let meta = read_meta(root.clone())?
+        if meta.version != WIRE {
+            return error_json_objs("E_INVALID_ARG", vec1(root.clone()), "repository format ${meta.version} is not supported by this binary (wire $WIRE)", "use a matching zygo version; a breaking format ships with a migration step", false)
+        }
+    }
     // C12: the policy is enforced where the operation happens, not by the client
     let pol = read_policy(root.clone())?
     let need = command_role(args)
@@ -329,6 +337,7 @@ fn run_command_in(move root: str, move actor: str, args: [str]) -> str needs { s
             .Some(hit) => hit,
             .None => { let r = cmd_policy(root.clone(), actor.clone(), args)?; idem_save(root, actor, "policy", args, r)? },
         },
+        "gc" => cmd_gc(root, actor, args)?,
         "cat" => cmd_cat(root, args)?,
         _ => error_json("E_INVALID_ARG", "unknown command", "run: zygo help --json", false),
     }
@@ -345,6 +354,15 @@ fn flag(args: [str], name: str) -> Option<str> {
         i += 1
     }
     .None
+}
+
+fn has_flag(args: [str], name: str) -> bool {
+    let i = 1u64
+    while i < args.len() {
+        if args[i] == name { return true }
+        i += 1
+    }
+    false
 }
 
 // repeatable flag: every value given after <name>, in order
@@ -771,6 +789,110 @@ fn cmd_policy(move root: str, move actor: str, args: [str]) -> str needs { std.s
         }
         _ => error_json("E_INVALID_ARG", usage, "run: zygo help --json", false),
     }
+}
+
+@derive(std.Json)
+pub struct GcOut {
+    version: str
+    dry_run: bool
+    removed_objects: Vec<str>
+    removed_contents: Vec<str>
+    kept_objects: u64
+    kept_contents: u64
+}
+
+fn is_hex_byte(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8)
+}
+
+// every 64-hex token in text (content ids). Over-inclusive is safe for reachability.
+fn collect_cids(text: str, mut seen: Map<str, bool>) {
+    let n = text.len()
+    let i = 0u64
+    let run_start = 0u64
+    let run_len = 0u64
+    while i < n {
+        if is_hex_byte(text.byte(i)) {
+            if run_len == 0u64 { run_start = i }
+            run_len += 1
+        } else {
+            if run_len == 64u64 {
+                seen.insert(text[run_start..i].clone(), true)
+            }
+            run_len = 0u64
+        }
+        i += 1
+    }
+    if run_len == 64u64 {
+        seen.insert(text[run_start..n].clone(), true)
+    }
+}
+
+// GC by reachability only (I5): removes derived state caches (st_ objects) that
+// no candidate or evidence refers to, and content blobs that no kept object or
+// operation-history text mentions. Nothing else is ever removed.
+fn cmd_gc(move root: str, move actor: str, args: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    let dry = has_flag(args, "--dry-run")
+    let keep_st = Map.new<str, bool>()
+    for cd_id in list_ids(root.clone(), "cd_")?.view_of() {
+        let cd: Candidate = std.json.decode(get_object(root.clone(), cd_id.clone())?)?
+        keep_st.insert(cd.state_id, true)
+    }
+    for ev_id in list_ids(root.clone(), "ev_")?.view_of() {
+        let ev: Evidence = std.json.decode(get_object(root.clone(), ev_id.clone())?)?
+        keep_st.insert(ev.state_id, true)
+    }
+    let op_texts = Vec.new<str>()
+    for e in std.sys.Fs.list(pdir(root.clone()))? {
+        if !e.name.ends_with(".json") { continue }
+        op_texts.push(std.sys.Fs.read_text(std.path.join(pdir(root.clone()), e.name))?)
+    }
+    for st_id in list_ids(root.clone(), "st_")?.view_of() {
+        for ot in op_texts.view_of() {
+            if ot.clone().contains(st_id.clone()) { keep_st.insert(st_id.clone(), true) }
+        }
+    }
+    let keep_objects = Map.new<str, bool>()
+    let kept_texts = Vec.new<str>()
+    let removed_objects = Vec.new<str>()
+    for e in std.sys.Fs.list(odir(root.clone()))? {
+        if !e.name.ends_with(".json") { continue }
+        let id = e.name.replace(".json", "")
+        if id.starts_with("st_") && keep_st.lookup(id.clone()).is_none() {
+            removed_objects.push(id)
+            continue
+        }
+        keep_objects.insert(id.clone(), true)
+        kept_texts.push(std.sys.Fs.read_text(std.path.join(odir(root.clone()), e.name.clone()))?)
+    }
+    removed_objects.sort()
+    let cids = Map.new<str, bool>()
+    for text in kept_texts.view_of() { collect_cids(text.clone(), mut cids) }
+    for text in op_texts.view_of() { collect_cids(text.clone(), mut cids) }
+    let removed_contents = Vec.new<str>()
+    let kept_contents = 0u64
+    for e in std.sys.Fs.list(cdir(root.clone()))? {
+        let is_cid = e.name.len() == 64 && std.enc.is_lower_hex(e.name.clone())
+        if is_cid && cids.lookup(e.name.clone()).is_none() {
+            removed_contents.push(e.name.clone())
+        } else {
+            kept_contents += 1
+        }
+    }
+    removed_contents.sort()
+    if !dry {
+        for id in removed_objects.view_of() {
+            std.sys.Fs.remove(std.path.join(odir(root.clone()), "${id}.json"))?
+        }
+        for c in removed_contents.view_of() {
+            std.sys.Fs.remove(std.path.join(cdir(root.clone()), c.clone()))?
+        }
+    }
+    let out = GcOut { version: WIRE, dry_run: dry, removed_objects: removed_objects.clone(), removed_contents: removed_contents.clone(), kept_objects: keep_objects.len(), kept_contents }
+    if !dry {
+        append_op(root, actor, "gc", clone_str_vec(args), "", std.json.encode(out), "gc")?
+    }
+    std.json.encode(out)
 }
 
 fn cmd_status(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {

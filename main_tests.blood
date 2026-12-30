@@ -70,3 +70,35 @@ test "policy gates land and protected paths; a grant allows the role" {
         assert l.landed.contains(c.change)
     }
 }
+
+
+@derive(std.Json)
+struct AnyOut {
+    version: str = ""
+    code: str = ""
+}
+
+test "fuzz: random CLI arguments always answer structured JSON, never trap" (seed: u64) {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Random.Fixed } {
+        std.sys.Env.Test.set("ZYGO_REPO", "/fuzz")
+        std.sys.Env.Test.set("ZYGO_ACTOR", "agent:fuzz")
+        let _ = dispatch(["init"])
+        let rng = std.rand.seeded(seed * 2654435761 + 99)
+        let pool = clone_str_vec(["new", "put", "describe", "join", "resolve", "land", "undo", "query", "status", "log", "diff", "cat", "workspace", "checkout", "snapshot", "candidate", "evidence", "conflict", "annotate", "policy", "gc", "help", "version", "--key", "--intent", "--body", "--owner", "--check", "--verdict", "--message", "--base", "--dry-run", "--path", "--grant", "--protect", "--why", "--ref", "x", "a/b", "--", "abcdef", "st_deadbeef", "cf_0123456789abcdef", "cd_000000000000", "ev_000000000000", "rs_0000000000000000", "an_000000000000", "ws_x", "12345678901234567890123456789012", ""])
+        let step = 0u64
+        while step < 60u64 {
+            let args = Vec.new<str>()
+            args.push(pool.get_cloned(rng.below(pool.len())).unwrap_or(""))
+            let n = rng.below(5)
+            let j = 0u64
+            while j < n {
+                args.push(pool.get_cloned(rng.below(pool.len())).unwrap_or(""))
+                j += 1
+            }
+            let out = dispatch(args.view_of())
+            let a: AnyOut = std.json.decode(out)?
+            assert a.version.len() > 0 || a.code.len() > 0
+            step += 1
+        }
+    }
+}
