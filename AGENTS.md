@@ -54,4 +54,5 @@ A workspace is a view, not a copy. Never work in another agent's workspace.
 
 - `PLAN.md` — what is being built, in what order, with gates.
 - `PROPERTIES.md` — the guarantees (M/O/I/C properties) and the acceptance tests.
+- `docs/jj-workflow.md` — the jj workflow for one change + a git→jj cheat sheet. Read it before your first change.
 - `demo/jj-demo.sh` — the workflow in action; run it, it is safe (uses /tmp).

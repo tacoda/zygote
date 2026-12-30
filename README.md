@@ -42,6 +42,7 @@ blood build -o zygo  # native CLI binary
 | `PROPERTIES.md` | the properties a VCS for agents must guarantee, with acceptance tests |
 | `AGENTS.md` | the contract every agent follows in this repo |
 | `bin/zygo` | Phase-0 agent entrypoint (stamps the actor, execs jj) |
+| `docs/jj-workflow.md` | the jj workflow for one change + a git→jj cheat sheet |
 | `demo/jj-demo.sh` | reproducible demo of the jj agent workflow |
 | `demo/jj-demo-output.txt` | output of the last demo run |
 
@@ -49,7 +50,7 @@ blood build -o zygo  # native CLI binary
 
 - [x] jj pinned at 0.48.0; shared repo config in `.jj/repo/config.toml`
 - [x] Fence: `revset-aliases."immutable_heads()" = "trunk() | landed()"`
-- [ ] Single serialized integrator writes `landed`
+- [x] Single serialized integrator writes `landed` — procedure in `docs/jj-workflow.md`, demonstrated on `main`
 - [x] `bin/zygo` sets `JJ_USER="agent:<id>"`; `jj op log` is the journal
 - [x] `.gitignore` hygiene; `.jj/` kept out of git via `.git/info/exclude`
 - [ ] `jj sparse set` / `jj util gc` timer
