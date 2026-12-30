@@ -1,0 +1,63 @@
+# AGENTS.md — drop-in contract for repos using Zygote (`zygo`)
+
+Copy this file into any repository that uses Zygote as its `vcs`. It is the
+whole contract; `zygo help --json` is the machine-readable reference.
+
+## The ten nouns
+
+Every command, object, and JSON field uses exactly these ten nouns and no
+synonyms: **state · change · workspace · conflict · resolution · candidate ·
+evidence · landing · operation · actor**.
+
+## Rules
+
+1. **JSON everywhere.** Every read returns a JSON object carrying
+   `"version": "v1"`. Every error is structured:
+   `{ "code", "objects": [...], "message", "hint", "retryable" }`.
+   Error codes: `E_IMMUTABLE`, `E_UNKNOWN_ID`, `E_POLICY_DENIED`,
+   `E_INVALID_ARG`, `E_STALE_STATE`.
+2. **First call is `zygo version --json`.** Then `zygo help --json`.
+3. **Explicit arguments only.** No ambient state, no "current branch". The
+   repo is `ZYGO_REPO` (default `.`), the actor is `ZYGO_ACTOR` (default
+   `agent:local`). Everything else is a command argument.
+4. **Idempotent mutations.** Pass `--key <unique-key>` to any mutation
+   (`new`, `describe`, `put`, `resolve`, `land`, `undo`, `workspace`,
+   `checkout`, `snapshot`). A retry after a timeout with the same key replays
+   the recorded result instead of re-applying.
+5. **Non-interactive.** Nothing prompts, no editor, no pager. If a command
+   would need input, it fails with `E_INVALID_ARG` and a hint.
+6. **Never touch the landed set.** Landing is the integrator's job:
+   `zygo land <change>`. Rewriting a landed change answers `E_IMMUTABLE`.
+   Agents never run git commands; the git bridge is server-side.
+7. **Undo is safe.** `zygo undo [op_seq]` reverses via the operation log and
+   never destroys content (tombstones/supersede only).
+8. **Inspect everything.** `zygo status`, `zygo log`, `zygo query unlanded`,
+   `zygo query change <id>`, `zygo query state <st_id>`, `zygo diff <a> <b>`.
+
+## The one query you will use most
+
+```bash
+zygo query unlanded
+```
+
+answers, in one JSON object: which **changes** are not landed yet, the **state**
+they join to, and which **conflicts** are present (pair-keyed, so a
+**resolution** for a pair never reappears).
+
+## Typical loop
+
+```bash
+zygo version --json                                   # C8
+zygo init                                             # once per repo
+C=$(zygo new --intent "fix: thing" --key "$TASK_ID" | jq -r .change)
+zygo checkout ws1 "$C"                               # materialize a workspace
+# ... edit files under .zygote/workspaces/ws1/ ...
+zygo snapshot "$C" ws1                             # snapshot back into the change
+zygo join "$C"                                       # state id + conflicts
+zygo query unlanded                                  # what is not landed, what conflicts
+# resolve conflicts with: zygo resolve <cf_id> <content_id>
+# the integrator lands:   zygo land "$C"
+```
+
+See `agent/examples.md` for ten worked examples and `agent/SKILL.md` for the
+skill file to install.

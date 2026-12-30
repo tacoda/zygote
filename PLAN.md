@@ -306,10 +306,13 @@ that jj misses (t02, 11/12).
 - [x] one query: `zygo query unlanded` — "what is not landed yet, and what
       conflicts with it" → changes + state + pair-keyed conflicts
 - [x] `zygo diff <a> <b>` (C11: inspect everything in the same JSON shapes)
-- [ ] `AGENTS.md` drop-in, skill file, ten worked examples (C10)
+- [x] `agent/AGENTS.md` drop-in contract, `agent/SKILL.md` skill file,
+      `agent/examples.md` + executable `agent/examples.sh` (ten worked
+      examples, all PASS)
 
 **Gate D:** a blind agent completes a task using only the docs, with no shell
-knowledge and no git — pending the C10 docs.
+knowledge and no git — docs landed; the blind-agent run itself is the
+exercise to schedule next.
 
 ### Phase 4 — Delivery layer (4–6 weeks)
 

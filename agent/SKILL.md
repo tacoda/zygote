@@ -1,0 +1,54 @@
+---
+name: zygote-vcs
+description: >
+  Work in a repository versioned by Zygote (the `zygo` CLI). Use when the task
+  involves creating, joining, resolving, querying, diffing, landing, or undoing
+  changes in a zygote repo — i.e. almost any code change here. Never use git or
+  jj directly; the VCS surface is `zygo` only.
+---
+
+# Zygote VCS skill
+
+Zygote is an agent-first VCS. Vocabulary is fixed to ten nouns: state, change,
+workspace, conflict, resolution, candidate, evidence, landing, operation,
+actor. Everything is JSON; every error is structured
+(`{code, objects, message, hint, retryable}`).
+
+## Always
+
+1. `zygo version --json` — first call; check `wire` is `v1`.
+2. `zygo help --json` — the full command/error list.
+3. Name the actor: `export ZYGO_ACTOR="agent:<your-id>"`; repo via
+   `ZYGO_REPO` (default `.`).
+4. Give every mutation a `--key` (e.g. the task id) so retries are safe (C4).
+
+## The loop for one task
+
+```bash
+C=$(zygo new --intent "<task>" --key "$TASK" | jq -r .change)   # change
+zygo checkout ws-$TASK "$C"                                     # workspace
+# edit files under .zygote/workspaces/ws-$TASK/
+zygo snapshot "$C" ws-$TASK                                       # back into the change
+zygo join "$C" ...                                                # state id + conflicts
+zygo query unlanded                                               # not landed + conflicts
+```
+
+If `join`/`query unlanded` shows a `cf_...` conflict touching your change:
+`zygo resolve <cf_id> <content_id>` (choose one of the pair's two
+`content_*` values from the conflict object). Resolutions are pair-keyed and
+never reappear.
+
+## Never
+
+- Never `git`/`jj` anything. Never push. Landing is the integrator's:
+  `zygo land <change>` (rewriting landed changes is `E_IMMUTABLE`).
+- Never delete objects; `zygo undo [op_seq]` tombstones/supersedes instead.
+- Never parse non-JSON output; if a command fails, read `code` + `hint`,
+  fix the arguments, retry with the same `--key`.
+
+## Reference
+
+- Drop-in repo contract: `agent/AGENTS.md`.
+- Ten worked examples (executable): `bash agent/examples.sh` →
+  `agent/examples.md`.
+- Wire schema, id formats, laws: `MODEL.md`.
