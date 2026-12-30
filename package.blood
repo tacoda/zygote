@@ -1,0 +1,5 @@
+Package {
+    name: "zygote"
+    version: "0.1.0"
+    entry: "zygote.main"
+}

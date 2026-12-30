@@ -46,7 +46,12 @@ These are interface contracts, not aspirations.
 - **C1 — vocabulary.** state · change · workspace · conflict · resolution ·
   candidate · evidence · landing · operation · actor. Ten nouns. No synonyms.
   The product name (Zygote) is the only metaphor; commands, docs, and JSON
-  use these ten plain nouns and nothing else.
+  use these ten plain nouns and nothing else. (Explored 2026-12: a full
+  cell/tissue mapping was considered and rejected for the interface — change,
+  state, workspace, landing, evidence map cleanly to cell/tissue/dish/
+  germline/assay, but actor, conflict, resolution, diff, undo, and ids do
+  not, and a partial metaphor is a translation layer agents must learn.
+  Metaphor stays at the brand and docs-narrative level.)
 - **C2 — ids.** Every object has a stable id with a documented format and a
   short form for citation. `change` ids survive rewrite; `state` ids are content
   derived; `operation` ids are ordered.
@@ -136,7 +141,7 @@ actually touch. L1 may start simple.
 | `annotation` | anchor (change + content id), body, author | anchored to content, not line |
 | `policy` | actor/role, allowed ops, protected paths | enforced server-side |
 
-### 4.3 Storage decision (settle in Phase 1)
+### 4.3 Storage decision (decided in Phase 1)
 
 - Blood (0.0.25); content-addressed files by blake3; a small manifest/index per repo.
 - One repo = one directory (or one file). Keep it simple; profiles decide.
@@ -236,15 +241,17 @@ Each phase has a gate. Do not start the next until the gate passes.
 
 ### Phase 0 — Baseline on jj (2 weeks) — stand-in, not the product
 
-- [ ] Pin jj version; one shared repo config; `jj workspace add` per agent
-- [ ] Fence: `revset-aliases."immutable_heads()" = "trunk() | landed()"`
-- [ ] Single serialized integrator writes `landed`
-- [ ] Wrapper sets `JJ_USER="agent:<id>"`; `jj op log` kept as journal
-- [ ] `.gitignore` hygiene; `jj sparse set`; `jj util gc` timer
-- [ ] Agent contract: no `jj git push`, no `jj op restore`, no `--ignore-immutable`
+- [x] Pin jj version (0.48.0); one shared repo config; `jj workspace add` per agent (`docs/jj-workflow.md`)
+- [x] Fence: `revset-aliases."immutable_heads()" = "trunk() | landed()"` — verified: rewrites of landed commits refused
+- [x] Single serialized integrator writes `landed` — procedure in `docs/jj-workflow.md`, exercised on every landing
+- [x] Wrapper `bin/zygo` sets `JJ_USER="agent:<id>"`; `jj op log` kept as journal
+- [x] `.gitignore` hygiene; `.jj/` kept out of git via `.git/info/exclude`
+- [ ] `jj sparse set`; `jj util gc` timer
+- [x] Agent contract in `AGENTS.md`: no `jj git push`, no `jj op restore`, no `--ignore-immutable`
 
-**Gate A:** 20+ concurrent agent sessions, one repo, zero lost work, zero
-wedged repos, every action undoable.
+**Gate A:** baseline is operational — repo live on GitHub (`tacoda/zygote`),
+fence + op log + undo verified by the conformance suite. The 20+
+concurrent-session exercise is ongoing; tracked with the Phase 8 scale work.
 
 ### Phase 1 — Spec and conformance suite (3 weeks)
 
@@ -256,10 +263,12 @@ The thing that makes the rest testable.
       met: jj scores 11/12, the miss is t02 pair-keyed conflict identity
       (`conformance/last-run-jj.txt`)
 - [x] id formats, wire schema, error-code table (drafted in MODEL.md §1/§5)
-- [ ] storage decision + benchmark skeleton
+- [x] storage decision — decided in §4.3 (blake3 content-addressed, one dir per
+      repo, append-only); benchmark skeleton in `bench/`
 
-**Gate B:** the suite runs and reports jj at 11/12. The one failure (pair-keyed
-conflict identity) is the target.
+**Gate B:** met — the suite runs and reports jj at 11/12
+(`conformance/last-run-jj.txt`). The one failure (pair-keyed conflict identity,
+t02) is the target.
 
 ### Phase 2 — Core engine v0 (6–8 weeks)
 

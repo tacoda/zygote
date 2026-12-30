@@ -1,0 +1,87 @@
+namespace zygote
+
+// Zygote v0 — Phase 2 walking skeleton (PLAN.md §6).
+// Plain vocabulary only (C1): change, state, workspace, conflict, resolution,
+// candidate, evidence, landing, operation, actor.
+
+pub const VERSION: str = "0.1.0"
+pub const WIRE: str = "v1"
+
+// MODEL.md §5: every read returns JSON carrying the wire version; every error is
+// { code, objects, message, hint, retryable }.
+
+@derive(std.Json)
+pub struct VersionInfo {
+    name: str
+    version: str
+    wire: str
+}
+
+@derive(std.Json)
+pub struct ErrorInfo {
+    code: str
+    objects: Vec<str>
+    message: str
+    hint: str
+    retryable: bool
+}
+
+@derive(std.Json)
+pub struct CommandInfo {
+    name: str
+    args: Vec<str>
+    desc: str
+}
+
+@derive(std.Json)
+pub struct HelpInfo {
+    version: str
+    commands: Vec<CommandInfo>
+    error_codes: Vec<str>
+}
+
+pub fn version_json() -> str {
+    std.json.encode(VersionInfo { name: "zygote", version: VERSION, wire: WIRE })
+}
+
+pub fn error_json(move code: str, move message: str, move hint: str, retryable: bool) -> str {
+    std.json.encode(ErrorInfo { code, objects: [], message, hint, retryable })
+}
+
+// C9: help --json lists every command, argument, and error code.
+pub fn help_json() -> str {
+    let args_v = Vec.new<str>()
+    args_v.push("--json")
+    let cmds = Vec.new<CommandInfo>()
+    cmds.push(CommandInfo { name: "version", args: args_v, desc: "print name/version/wire as JSON" })
+    let args_h = Vec.new<str>()
+    args_h.push("--json")
+    cmds.push(CommandInfo { name: "help", args: args_h, desc: "list commands, arguments, and error codes" })
+    let codes = Vec.new<str>()
+    codes.push("E_IMMUTABLE")
+    codes.push("E_UNKNOWN_ID")
+    codes.push("E_POLICY_DENIED")
+    codes.push("E_INVALID_ARG")
+    codes.push("E_STALE_STATE")
+    std.json.encode(HelpInfo { version: WIRE, commands: cmds, error_codes: codes })
+}
+
+// dispatch — the whole v0 command surface. args = user args (no program name).
+// C3: every read returns JSON by default. C5: explicit arguments only.
+pub fn dispatch(args: [str]) -> str {
+    if args.len() == 0 { return help_json() }
+    match args[0] {
+        "version" => version_json(),
+        "help" => help_json(),
+        _ => error_json("E_INVALID_ARG", "unknown command", "run: zygo help --json", false),
+    }
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let out = dispatch(args)
+        std.sys.Stdio.write_out(std.bytes.of_str(out))?
+        std.sys.Stdio.write_out(b"\n")?
+    }
+}
