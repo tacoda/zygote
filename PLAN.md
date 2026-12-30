@@ -316,14 +316,25 @@ exercise to schedule next.
 
 ### Phase 4 — Delivery layer (4–6 weeks)
 
-- [ ] candidate (set of changes + base) and its state id
-- [ ] evidence keyed by state id; invalidation query after a landing
-- [ ] landing: append-only, one writer, admission = evidence for that state
+- [x] candidate (set of changes + base) and its state id:
+      `zygo candidate new --base <change|''> <change>...` → `cd_` id + computed
+      `st_` state id
+- [x] evidence keyed by state id: `zygo evidence record <st_id> --check
+      --verdict pass|fail --log` → `ev_` id, append-only; `zygo query evidence
+      <st_id>` lists it. Invalidation = `E_STALE_STATE` on land when the
+      candidate's state no longer matches the join (retryable query result).
+- [x] landing: append-only, one writer; **admission** = `zygo land <cd_id>`
+      requires passing evidence for exactly the candidate's state id
+      (`E_POLICY_DENIED` otherwise; smoke-tested all three paths)
 - [ ] conflict items, annotations, policy/ACL
-- [ ] "remember": intent record per change
+- [ ] "remember": intent record per change (describe already stores intent;
+      structured intent record pending)
 
 **Gate E:** for any landed change, one command answers which set was tested,
-by whom, with what result, on which state id.
+by whom, with what result, on which state id — `zygo query evidence <st_id>`
+plus `zygo query change <id>` (intent) cover it in v0; a single
+`zygo query landed-trace <cd_id>` joining candidate+evidence+ops is the
+remaining polish.
 
 ### Phase 5 — Kiln integration (6–10 weeks)
 

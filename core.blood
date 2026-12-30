@@ -57,6 +57,24 @@ pub struct Op {
 }
 
 @derive(std.Json)
+pub struct Candidate {
+    id: str            // cd_ + 12 hex, blake3(base, sorted changes)
+    base: str          // change id the set is based on ("" = empty base)
+    changes: Vec<str>   // sorted change ids
+    state_id: str      // st_ of join(changes) — admission is keyed to this
+}
+
+@derive(std.Json)
+pub struct Evidence {
+    id: str          // ev_ + 12 hex, blake3(state_id, check, verdict, log_ref)
+    state_id: str    // valid only for this state (C4, MODEL.md §1)
+    check: str
+    verdict: str     // "pass" | "fail"
+    log_ref: str
+    actor: str
+}
+
+@derive(std.Json)
 pub struct Workspace {
     id: str          // ws_<slug>
     slug: str
@@ -99,6 +117,18 @@ pub fn resolution_id(move conflict: str, move result: str) -> str {
 
 pub fn op_id(seq: u64, payload: str) -> str {
     "op_${seq}_${std.enc.hex_str(std.hash.blake3(std.bytes.of_str(payload))[0..4])}"
+}
+
+pub fn candidate_id(move base: str, move changes: [str]) -> str {
+    let cs = clone_str_vec(changes)
+    cs.sort()
+    let payload = "cd|${enc_str(base)}|${std.text.join(cs, ",")}"
+    "cd_${std.enc.hex_str(std.hash.blake3(std.bytes.of_str(payload))[0..6])}"
+}
+
+pub fn evidence_id(move state_id: str, move check: str, move verdict: str, move log_ref: str) -> str {
+    let payload = "ev|${enc_str(state_id)}|${enc_str(check)}|${enc_str(verdict)}|${enc_str(log_ref)}"
+    "ev_${std.enc.hex_str(std.hash.blake3(std.bytes.of_str(payload))[0..6])}"
 }
 
 // ---- canonical state encoding (I2, I8) -------------------------------------
