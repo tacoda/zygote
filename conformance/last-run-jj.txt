@@ -1,0 +1,13 @@
+conformance run (adapter: jj): 11 passed, 1 failed of 12
+  PASS  t01.sh  PASS
+  FAIL  t02.sh  FAIL: conflict reappeared for the same change pair (resolution not pair-keyed)
+  PASS  t03.sh  PASS
+  PASS  t04.sh  PASS
+  PASS  t05.sh  PASS
+  PASS  t06.sh  PASS
+  PASS  t07.sh  PASS
+  PASS  t08.sh  PASS
+  PASS  t09.sh  PASS
+  PASS  t10.sh  PASS
+  PASS  t11.sh  PASS
+  PASS  t12.sh  PASS

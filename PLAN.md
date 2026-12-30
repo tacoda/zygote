@@ -251,9 +251,11 @@ wedged repos, every action undoable.
 The thing that makes the rest testable.
 
 - [x] `MODEL.md`: objects, operations, ids, invariants, algebra laws
-- [ ] `conformance/`: the tests from `PROPERTIES.md` §7, runnable against any
-      implementation (first against a jj adapter, later against Zygote)
-- [ ] id formats, wire schema, error-code table
+- [x] `conformance/`: the tests from `PROPERTIES.md` §7, runnable against any
+      implementation (first against a jj adapter, later against Zygote) — Gate B
+      met: jj scores 11/12, the miss is t02 pair-keyed conflict identity
+      (`conformance/last-run-jj.txt`)
+- [x] id formats, wire schema, error-code table (drafted in MODEL.md §1/§5)
 - [ ] storage decision + benchmark skeleton
 
 **Gate B:** the suite runs and reports jj at 11/12. The one failure (pair-keyed
