@@ -272,16 +272,26 @@ t02) is the target.
 
 ### Phase 2 — Core engine v0 (6–8 weeks)
 
-- [ ] Blood package skeleton: `package.blood`, `*.blood` sources, `blood check`
+- [x] Blood package skeleton: `package.blood`, `*.blood` sources, `blood check`
       + `blood test` wired as the gate loop (conventions per `~/tacoda/harmonograph`)
-- [ ] content store, change, state, join, conflict, resolution
-- [ ] pair-keyed conflict identity from the start
-- [ ] workspace, operation log, undo
-- [ ] `zygo` CLI, read and write paths
-- [ ] property tests: join is commutative, associative, idempotent; state id is
-      independent of application order; nothing is lost; concurrent ops merge
+- [x] content store (`store.blood`: `.zygote/` — repo.json, objects/, contents/,
+      ops/, lock; blake3 content-addressed, append-only op log, `Fs.with_lock`
+      serialized mutations), change, state, join, conflict, resolution
+      (`core.blood`)
+- [x] pair-keyed conflict identity from the start — `cf_` = blake3(sorted pair
+      + path + region); the t02 target, property-tested
+- [x] workspace, operation log, undo (tombstone/supersede — never destructive)
+- [x] `zygo` CLI, read and write paths: init/new/describe/put/join/resolve/land/
+      status/log/undo/query not-landed/workspace — all JSON in/out, structured
+      errors (smoke-tested end to end)
+- [x] property tests: join is commutative, associative, idempotent; state id is
+      independent of application order (`blood test --seeds 0:300` green); L5
+      resolution semantics tested
+- [ ] zygote adapter for `conformance/run.sh` so the suite scores the engine
+      itself, not just jj
 
-**Gate C:** acceptance tests 1, 2, 3, 5, 6, 7, 8, 12 pass locally.
+**Gate C:** acceptance tests 1, 2, 3, 5, 6, 7, 8, 12 pass locally — pending
+the conformance adapter above (core laws already green via property tests).
 
 ### Phase 3 — Agent surface (3–4 weeks)
 
@@ -311,6 +321,11 @@ by whom, with what result, on which state id.
 - [ ] dual-write window; rollback path
 - [ ] read path in Kiln UI: candidates, states, conflicts
 - [ ] UI-lite: candidate list + conflict list
+- [ ] **TLS/auth for `zygod` (deferred):** Blood std has no TLS or security
+      layer (noted 2026-… — v0 is not production ready). When `zygod` becomes
+      a network service, transport security and auth must be added then
+      (e.g. behind a TLS-terminating proxy or an FFI TLS lib); until then
+      `zygod` is local-only.
 
 **Gate F:** one real Kiln repository on Zygote in production; mirrors still
 work; rollback tested.

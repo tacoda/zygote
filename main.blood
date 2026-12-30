@@ -1,14 +1,14 @@
 namespace zygote
 
-// Zygote v0 — Phase 2 walking skeleton (PLAN.md §6).
-// Plain vocabulary only (C1): change, state, workspace, conflict, resolution,
-// candidate, evidence, landing, operation, actor.
+// ============================================================================
+// main.blood — the `zygo` CLI (PLAN.md §6: read and write paths).
+// C3: every read returns JSON. C5: explicit arguments only. C6: no prompts.
+// C8/C9: version --json / help --json. Errors are structured (MODEL.md §5).
+// Repo root: env ZYGO_REPO (default "."); actor: env ZYGO_ACTOR (C12).
+// ============================================================================
 
 pub const VERSION: str = "0.1.0"
 pub const WIRE: str = "v1"
-
-// MODEL.md §5: every read returns JSON carrying the wire version; every error is
-// { code, objects, message, hint, retryable }.
 
 @derive(std.Json)
 pub struct VersionInfo {
@@ -40,23 +40,93 @@ pub struct HelpInfo {
     error_codes: Vec<str>
 }
 
+// ---- wire payloads ---------------------------------------------------------
+
+@derive(std.Json)
+pub struct Ack { version: str, ok: bool, detail: str }
+
+@derive(std.Json)
+pub struct NewOut { version: str, change: str }
+
+@derive(std.Json)
+pub struct ChangeOut { version: str, change: Change }
+
+@derive(std.Json)
+pub struct PutOut { version: str, change: str, path: str, content_id: str }
+
+@derive(std.Json)
+pub struct JoinOut { version: str, state: State, conflicts: Vec<Conflict> }
+
+@derive(std.Json)
+pub struct ResolveOut { version: str, resolution: Resolution }
+
+@derive(std.Json)
+pub struct LandOut { version: str, landed: Vec<str> }
+
+@derive(std.Json)
+pub struct StatusOut {
+    version: str
+    head: u64
+    landed: Vec<str>
+    changes: Vec<str>
+    conflicts: Vec<str>
+    resolutions: Vec<str>
+    workspaces: Vec<str>
+}
+
+@derive(std.Json)
+pub struct LogOut { version: str, ops: Vec<Op> }
+
+@derive(std.Json)
+pub struct UndoOut { version: str, undone: str, op: str }
+
+@derive(std.Json)
+pub struct QueryOut { version: str, changes: Vec<str> }
+
+@derive(std.Json)
+pub struct WsOut { version: str, workspaces: Vec<Workspace> }
+
+// ---- pure helpers ----------------------------------------------------------
+
 pub fn version_json() -> str {
     std.json.encode(VersionInfo { name: "zygote", version: VERSION, wire: WIRE })
 }
 
 pub fn error_json(move code: str, move message: str, move hint: str, retryable: bool) -> str {
-    std.json.encode(ErrorInfo { code, objects: [], message, hint, retryable })
+    error_json_objs(code, Vec.new<str>(), message, hint, retryable)
+}
+
+pub fn error_json_objs(move code: str, move objects: Vec<str>, move message: str, move hint: str, retryable: bool) -> str {
+    std.json.encode(ErrorInfo { code, objects, message, hint, retryable })
+}
+
+fn vec1(move a: str) -> Vec<str> {
+    let v = Vec.new<str>()
+    v.push(a)
+    v
+}
+
+fn cmd(move name: str, move args: Vec<str>, move desc: str) -> CommandInfo {
+    CommandInfo { name, args, desc }
 }
 
 // C9: help --json lists every command, argument, and error code.
 pub fn help_json() -> str {
-    let args_v = Vec.new<str>()
-    args_v.push("--json")
     let cmds = Vec.new<CommandInfo>()
-    cmds.push(CommandInfo { name: "version", args: args_v, desc: "print name/version/wire as JSON" })
-    let args_h = Vec.new<str>()
-    args_h.push("--json")
-    cmds.push(CommandInfo { name: "help", args: args_h, desc: "list commands, arguments, and error codes" })
+    cmds.push(cmd("version", vec1("--json"), "print name/version/wire as JSON"))
+    cmds.push(cmd("help", vec1("--json"), "list commands, arguments, and error codes"))
+    cmds.push(cmd("init", [], "create .zygote store in ZYGO_REPO (default .)"))
+    cmds.push(cmd("new", clone_str_vec(["--parents", "csv", "--intent", "msg"]), "create a change"))
+    cmds.push(cmd("describe", clone_str_vec(["<change>", "--message", "msg"]), "set a change's intent (mandatory)"))
+    cmds.push(cmd("put", clone_str_vec(["<change>", "<path>", "<content>"]), "set a file's content in a change"))
+    cmds.push(cmd("join", vec1("<change>..."), "compute the state of a set of changes; stores st_/cf_ objects"))
+    cmds.push(cmd("resolve", clone_str_vec(["<conflict>", "<content_id>"]), "settle a conflict for its change pair, forever"))
+    cmds.push(cmd("land", vec1("<change>"), "integrator only: append to the landed set"))
+    cmds.push(cmd("status", [], "head, landed, changes, conflicts, resolutions, workspaces"))
+    cmds.push(cmd("log", [], "the append-only operation log"))
+    cmds.push(cmd("undo", ["[op_seq]"], "reverse an operation via the log (never destructive)"))
+    cmds.push(cmd("query", vec1("not-landed"), "one query: changes not yet landed"))
+    cmds.push(cmd("workspace", clone_str_vec(["add|list|remove", "..."]), "disposable workspace views"))
     let codes = Vec.new<str>()
     codes.push("E_IMMUTABLE")
     codes.push("E_UNKNOWN_ID")
@@ -66,21 +136,326 @@ pub fn help_json() -> str {
     std.json.encode(HelpInfo { version: WIRE, commands: cmds, error_codes: codes })
 }
 
-// dispatch — the whole v0 command surface. args = user args (no program name).
-// C3: every read returns JSON by default. C5: explicit arguments only.
-pub fn dispatch(args: [str]) -> str {
+// ---- dispatch ----------------------------------------------------------------
+
+pub fn dispatch(args: [str]) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Random } {
     if args.len() == 0 { return help_json() }
     match args[0] {
         "version" => version_json(),
         "help" => help_json(),
+        _ => try { run_command(args)? } catch {
+            std.sys.IoError { .. } => error_json("E_UNKNOWN_ID", "io error — missing object or uninitialized repo", "run: zygo init; run: zygo status", false),
+            std.json.Bad { .. } => error_json("E_INVALID_ARG", "corrupt json in .zygote store", "inspect the object file in the message", false),
+            std.Malformed { .. } => error_json("E_INVALID_ARG", "malformed data in .zygote store", "", false),
+            std.os.Errno { .. } => error_json("E_INVALID_ARG", "os error while generating an id", "retry", true),
+        },
+    }
+}
+
+fn run_command(args: [str]) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.json.Bad, std.Malformed, std.os.Errno } {
+    let root = std.sys.Env.var("ZYGO_REPO").unwrap_or(".")
+    let actor = std.sys.Env.var("ZYGO_ACTOR").unwrap_or("agent:local")
+    match args[0] {
+        "init" => {
+            let repo = init_repo(root)?
+            std.json.encode(Ack { version: WIRE, ok: true, detail: repo.root })
+        }
+        "new" => cmd_new(root, actor, args)?,
+        "describe" => cmd_describe(root, actor, args)?,
+        "put" => cmd_put(root, actor, args)?,
+        "join" => cmd_join(root, args)?,
+        "resolve" => cmd_resolve(root, actor, args)?,
+        "land" => cmd_land(root, actor, args)?,
+        "status" => cmd_status(root)?,
+        "log" => cmd_log(root)?,
+        "undo" => cmd_undo(root, actor, args)?,
+        "query" => cmd_query(root, args)?,
+        "workspace" => cmd_workspace(root, actor, args)?,
         _ => error_json("E_INVALID_ARG", "unknown command", "run: zygo help --json", false),
+    }
+}
+
+// flag lookup in args (searches from index 1)
+fn flag(args: [str], name: str) -> Option<str> {
+    let i = 1u64
+    while i < args.len() {
+        if args[i] == name {
+            if i + 1 < args.len() { return .Some(args[i + 1].clone()) }
+            return .None
+        }
+        i += 1
+    }
+    .None
+}
+
+pub enum MaybeChange {
+    Found { ch: Change }
+    Bad { json: str }   // ready-to-print structured error
+}
+
+fn load_change(root: str, id: str) -> MaybeChange needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    if !valid_id(id.clone()) {
+        return .Bad { json: error_json_objs("E_INVALID_ARG", vec1(id.clone()), "malformed id", "ids are [a-z0-9_-]+", false) }
+    }
+    if !object_exists(root.clone(), id.clone())? {
+        return .Bad { json: error_json_objs("E_UNKNOWN_ID", vec1(id.clone()), "no such change", "run: zygo status", false) }
+    }
+    let ch: Change = std.json.decode(get_object(root, id)?)?
+    if ch.abandoned {
+        return .Bad { json: error_json_objs("E_UNKNOWN_ID", vec1(ch.id.clone()), "change is abandoned (undone)", "run: zygo status", false) }
+    }
+    .Found { ch }
+}
+
+// .Some(error_json) when the change is under the landed fence (I4), else .None
+fn fence_check(root: str, id: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    let meta = read_meta(root)?
+    if is_landed(meta, id.clone()) {
+        return .Some(error_json_objs("E_IMMUTABLE", vec1(id.clone()), "change is under the landed fence (I4)", "no agent may rewrite a landed change", false))
+    }
+    .None
+}
+
+// ---- commands ----------------------------------------------------------------
+
+fn cmd_new(move root: str, move actor: str, args: [str]) -> str needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.json.Bad, std.Malformed, std.os.Errno } {
+    let parents_s = flag(args, "--parents").unwrap_or("")
+    let intent = flag(args, "--intent").unwrap_or("")
+    let reason = flag(args, "--reason").unwrap_or("new change")
+    let parents = if parents_s.len() == 0 { Vec.new<str>() } else { parents_s.split(",") }
+    let id = random_change_id()?
+    let ch = Change { id: id.clone(), parents, intent, tree: Map.new<str, str>(), abandoned: false }
+    let json = std.json.encode(ch)
+    put_object(root.clone(), id.clone(), json.clone())?
+    append_op(root, actor, "new", vec1(id.clone()), "", json, reason)?
+    std.json.encode(NewOut { version: WIRE, change: id })
+}
+
+fn cmd_describe(move root: str, move actor: str, args: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed, std.os.Errno } {
+    if args.len() < 2 { return error_json("E_INVALID_ARG", "usage: zygo describe <change> --message <msg>", "run: zygo help --json", false) }
+    let id = args[1].clone()
+    let msg = flag(args, "--message").unwrap_or("")
+    if msg.len() == 0 { return error_json("E_INVALID_ARG", "describe requires --message (intent is mandatory, C5)", "run: zygo help --json", false) }
+    let before = match load_change(root.clone(), id.clone())? {
+        .Found { ch } => std.json.encode(ch),
+        .Bad { json } => return json,
+    }
+    match fence_check(root.clone(), id.clone())? { .Some(e) => return e, .None => {} }
+    let ch: Change = std.json.decode(before.clone())?
+    ch.intent = msg
+    let after = std.json.encode(ch)
+    put_object(root.clone(), id.clone(), after.clone())?
+    append_op(root, actor, "describe", vec1(id.clone()), before, after, "describe")?
+    std.json.encode(ChangeOut { version: WIRE, change: ch })
+}
+
+fn cmd_put(move root: str, move actor: str, args: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed, std.os.Errno } {
+    if args.len() < 4 { return error_json("E_INVALID_ARG", "usage: zygo put <change> <path> <content>", "run: zygo help --json", false) }
+    let id = args[1].clone()
+    let path = args[2].clone()
+    let content = args[3].clone()
+    let before = match load_change(root.clone(), id.clone())? {
+        .Found { ch } => std.json.encode(ch),
+        .Bad { json } => return json,
+    }
+    match fence_check(root.clone(), id.clone())? { .Some(e) => return e, .None => {} }
+    let ch: Change = std.json.decode(before.clone())?
+    let bytes = std.bytes.of_str(content.clone())
+    let cid = content_id(bytes.view_of())
+    put_content(root.clone(), cid.clone(), bytes)?
+    ch.tree.insert(path.clone(), cid.clone())
+    let after = std.json.encode(ch)
+    put_object(root.clone(), id.clone(), after.clone())?
+    append_op(root, actor, "put", clone_str_vec(args), before, after, "put")?
+    std.json.encode(PutOut { version: WIRE, change: id, path, content_id: cid })
+}
+
+fn cmd_join(root: str, args: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    if args.len() < 2 { return error_json("E_INVALID_ARG", "usage: zygo join <change>...", "run: zygo help --json", false) }
+    let changes = Vec.new<Change>()
+    let seen = Map.new<str, bool>()
+    for a in args[1..] {
+        let id = a.clone()
+        if seen.contains(id.clone()) { continue }
+        seen.insert(id.clone(), true)
+        match load_change(root.clone(), id)? {
+            .Found { ch } => changes.push(ch),
+            .Bad { json } => return json,
+        }
+    }
+    let rs_ids = list_ids(root.clone(), "rs_")?
+    let resolutions = Vec.new<Resolution>()
+    for rid in rs_ids.view_of() {
+        let r: Resolution = std.json.decode(get_object(root.clone(), rid.clone())?)?
+        resolutions.push(r)
+    }
+    let jr = join(changes, resolutions.view_of())
+    // cache derived objects (content-derived; not op-log mutations)
+    put_object(root.clone(), jr.state.id.clone(), std.json.encode(jr.state))?
+    for cf in jr.conflicts.view_of() {
+        put_object(root.clone(), cf.id.clone(), std.json.encode(cf))?
+    }
+    std.json.encode(JoinOut { version: WIRE, state: jr.state, conflicts: jr.conflicts })
+}
+
+fn cmd_resolve(move root: str, move actor: str, args: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed, std.os.Errno } {
+    if args.len() < 3 { return error_json("E_INVALID_ARG", "usage: zygo resolve <conflict> <content_id>", "run: zygo help --json", false) }
+    let cf_id = args[1].clone()
+    let result = args[2].clone()
+    if !valid_id(cf_id.clone()) || !cf_id.starts_with("cf_") { return error_json_objs("E_INVALID_ARG", vec1(cf_id.clone()), "malformed conflict id", "ids look like cf_<16 hex>", false) }
+    if !object_exists(root.clone(), cf_id.clone())? { return error_json_objs("E_UNKNOWN_ID", vec1(cf_id.clone()), "no such conflict — run zygo join first", "run: zygo join <change>...", false) }
+    let cf: Conflict = std.json.decode(get_object(root.clone(), cf_id.clone())?)?
+    if result != cf.content_a && result != cf.content_b {
+        return error_json_objs("E_INVALID_ARG", vec1(result), "resolution must choose one of the pair's contents (v0)", "run: zygo join to see the conflict", false)
+    }
+    let rs = make_resolution(cf, result)
+    let json = std.json.encode(rs)
+    put_object(root.clone(), rs.id.clone(), json.clone())?
+    append_op(root, actor, "resolve", clone_str_vec(args), "", json, "resolve")?
+    std.json.encode(ResolveOut { version: WIRE, resolution: rs })
+}
+
+fn cmd_land(move root: str, move actor: str, args: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    if args.len() < 2 { return error_json("E_INVALID_ARG", "usage: zygo land <change>", "run: zygo help --json", false) }
+    let id = args[1].clone()
+    match load_change(root.clone(), id.clone())? {
+        .Found { ch: _ } => {},
+        .Bad { json } => return json,
+    }
+    let reason = flag(args, "--reason").unwrap_or("land")
+    let landed = land_change(root, id.clone(), actor, reason)?
+    std.json.encode(LandOut { version: WIRE, landed })
+}
+
+fn cmd_status(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    let meta = read_meta(root.clone())?
+    let changes = Vec.new<str>()
+    for id in list_ids(root.clone(), "")?.view_of() {
+        let ch: Change = std.json.decode(get_object(root.clone(), id.clone())?)?
+        if !ch.abandoned { changes.push(id.clone()) }
+    }
+    std.json.encode(StatusOut {
+        version: WIRE,
+        head: meta.head,
+        landed: clone_str_vec(meta.landed.view_of()),
+        changes,
+        conflicts: list_ids(root.clone(), "cf_")?,
+        resolutions: list_ids(root.clone(), "rs_")?,
+        workspaces: list_ids(root.clone(), "ws_")?,
+    })
+}
+
+fn cmd_log(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    std.json.encode(LogOut { version: WIRE, ops: list_ops(root)? })
+}
+
+fn last_seq(ops: [Op]) -> u64 {
+    let r = 0u64
+    for o in ops { if o.seq > r { r = o.seq } }
+    r
+}
+
+fn cmd_undo(move root: str, move actor: str, args: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed, std.os.Errno } {
+    let ops = list_ops(root.clone())?
+    if ops.len() == 0 { return error_json("E_UNKNOWN_ID", "no operations to undo", "run: zygo log", false) }
+    let target_seq = if args.len() >= 2 {
+        try { std.num.parse_u64(args[1])? } catch { _ => return error_json("E_INVALID_ARG", "op seq must be a number", "run: zygo log", false) }
+    } else {
+        last_seq(ops.view_of())
+    }
+    let found: Option<Op> = .None
+    for o in move ops {
+        if o.seq == target_seq { found = .Some(o) }
+    }
+    let target = match found {
+        .Some(t) => t,
+        .None => return error_json_objs("E_UNKNOWN_ID", vec1("op_${target_seq}"), "no such operation", "run: zygo log", false),
+    }
+    let before = target.after.clone()
+    let after = target.before.clone()
+    match target.command {
+        "new" => {
+            // inverse of new = tombstone the change (content stays addressable, I5)
+            let ch: Change = std.json.decode(after.clone())?
+            ch.abandoned = true
+            let new_json = std.json.encode(ch)
+            put_object(root.clone(), ch.id.clone(), new_json.clone())?
+            let op = append_op(root.clone(), actor, "undo", vec1(target.id.clone()), before, new_json, "undo ${target.id}")?
+            std.json.encode(UndoOut { version: WIRE, undone: target.id, op: op.id })
+        }
+        "describe" | "put" => {
+            let ch: Change = std.json.decode(after.clone())?
+            put_object(root.clone(), ch.id.clone(), after.clone())?
+            let op = append_op(root.clone(), actor, "undo", vec1(target.id.clone()), before, after, "undo ${target.id}")?
+            std.json.encode(UndoOut { version: WIRE, undone: target.id, op: op.id })
+        }
+        "resolve" => {
+            let rs: Resolution = std.json.decode(after.clone())?
+            rs.superseded = true
+            let new_json = std.json.encode(rs)
+            put_object(root.clone(), rs.id.clone(), new_json.clone())?
+            let op = append_op(root.clone(), actor, "undo", vec1(target.id.clone()), before, new_json, "undo ${target.id}")?
+            std.json.encode(UndoOut { version: WIRE, undone: target.id, op: op.id })
+        }
+        "land" => error_json_objs("E_IMMUTABLE", vec1(target.id), "the landed set cannot be rewritten, even by undo (I4)", "the fence is server-side in production", false),
+        _ => error_json_objs("E_INVALID_ARG", vec1(target.id), "cannot undo this operation (v0)", "run: zygo log", false),
+    }
+}
+
+fn cmd_query(root: str, args: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    if args.len() < 2 || args[1] != "not-landed" {
+        return error_json("E_INVALID_ARG", "usage: zygo query not-landed", "run: zygo help --json", false)
+    }
+    let meta = read_meta(root.clone())?
+    let out = Vec.new<str>()
+    for id in list_ids(root.clone(), "")?.view_of() {
+        let ch: Change = std.json.decode(get_object(root.clone(), id.clone())?)?
+        if !ch.abandoned && !is_landed(meta, id.clone()) { out.push(id.clone()) }
+    }
+    std.json.encode(QueryOut { version: WIRE, changes: out })
+}
+
+fn cmd_workspace(move root: str, move actor: str, args: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed, std.os.Errno } {
+    if args.len() < 2 { return error_json("E_INVALID_ARG", "usage: zygo workspace add <slug> <target> | list | remove <slug>", "run: zygo help --json", false) }
+    match args[1] {
+        "add" => {
+            if args.len() < 4 { return error_json("E_INVALID_ARG", "usage: zygo workspace add <slug> <target>", "run: zygo help --json", false) }
+            let slug = args[2].clone()
+            if !valid_id(slug.clone()) { return error_json_objs("E_INVALID_ARG", vec1(slug), "malformed workspace slug", "slugs are [a-z0-9_-]+", false) }
+            let ws = Workspace { id: "ws_${slug}", slug, owner: actor.clone(), target: args[3].clone(), active: true }
+            let json = std.json.encode(ws)
+            put_object(root.clone(), ws.id.clone(), json.clone())?
+            append_op(root.clone(), actor, "workspace add", clone_str_vec(args), "", json, "workspace add")?
+            std.json.encode(Ack { version: WIRE, ok: true, detail: ws.id })
+        }
+        "list" => {
+            let out = Vec.new<Workspace>()
+            for id in list_ids(root.clone(), "ws_")?.view_of() {
+                let ws: Workspace = std.json.decode(get_object(root.clone(), id.clone())?)?
+                if ws.active { out.push(ws) }
+            }
+            std.json.encode(WsOut { version: WIRE, workspaces: out })
+        }
+        "remove" => {
+            if args.len() < 3 { return error_json("E_INVALID_ARG", "usage: zygo workspace remove <slug>", "run: zygo help --json", false) }
+            let id = "ws_${args[2]}"
+            if !object_exists(root.clone(), id.clone())? { return error_json_objs("E_UNKNOWN_ID", vec1(id.clone()), "no such workspace", "run: zygo workspace list", false) }
+            let before = get_object(root.clone(), id.clone())?
+            let ws: Workspace = std.json.decode(before.clone())?
+            ws.active = false
+            let after = std.json.encode(ws)
+            put_object(root.clone(), id.clone(), after.clone())?
+            append_op(root, actor, "workspace remove", clone_str_vec(args), before, after, "workspace remove")?
+            std.json.encode(Ack { version: WIRE, ok: true, detail: id })
+        }
+        _ => error_json("E_INVALID_ARG", "usage: zygo workspace add <slug> <target> | list | remove <slug>", "run: zygo help --json", false),
     }
 }
 
 pub fn main() fails { std.sys.IoError } {
     provide { std.sys.Host } {
         let args = std.os.args()
-        let out = dispatch(args)
+        let out = dispatch(args.view_of())
         std.sys.Stdio.write_out(std.bytes.of_str(out))?
         std.sys.Stdio.write_out(b"\n")?
     }

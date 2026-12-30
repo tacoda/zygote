@@ -1,0 +1,156 @@
+namespace zygote
+
+// ============================================================================
+// store.blood — on-disk store (PLAN.md §4.3 decision: blake3 content-addressed,
+// one dir per repo, append-only op log). Layout under <root>/.zygote/:
+//   repo.json          RepoMeta { version, landed, head }
+//   objects/<id>.json any object by id (change / st_ / cf_ / rs_ / ws_)
+//   contents/<cid>     raw bytes, content-addressed by blake3
+//   ops/<seq>.json     append-only operation log (I1)
+//   lock               advisory lock file for serialized mutations (I1)
+// ============================================================================
+
+pub const STORE_DIR: str = ".zygote"
+
+@derive(std.Json)
+pub struct RepoMeta {
+    version: str
+    landed: Vec<str>   // change ids, append-only, one writer (C2, O9, I4)
+    head: u64          // last op seq
+}
+
+pub struct Repo {
+    root: str          // working dir containing .zygote
+}
+
+pub fn sdir(root: str) -> str { std.path.join(root, STORE_DIR) }
+pub fn odir(root: str) -> str { std.path.join(sdir(root), "objects") }
+pub fn cdir(root: str) -> str { std.path.join(sdir(root), "contents") }
+pub fn pdir(root: str) -> str { std.path.join(sdir(root), "ops") }
+pub fn lock_path(root: str) -> str { std.path.join(sdir(root), "lock") }
+
+// ids are used as file names: restrict to [a-z0-9_-] (E_INVALID_ARG at CLI)
+pub fn valid_id(s: str) -> bool {
+    if s.len() == 0 { return false }
+    for c in s.chars() {
+        let ok = (c >= 97u32 && c <= 122u32) || (c >= 48u32 && c <= 57u32) || c == 95u32 || c == 45u32
+        if !ok { return false }
+    }
+    true
+}
+
+pub fn init_repo(move root: str) -> Repo needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(odir(root))?
+    std.sys.Fs.make_dir_all(cdir(root))?
+    std.sys.Fs.make_dir_all(pdir(root))?
+    let meta = RepoMeta { version: WIRE, landed: [], head: 0 }
+    std.sys.write_text(std.path.join(sdir(root), "repo.json"), std.json.encode(meta))?
+    Repo { root }
+}
+
+pub fn repo_exists(root: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.exists(std.path.join(sdir(root), "repo.json"))?
+}
+
+pub fn read_meta(root: str) -> RepoMeta needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    std.json.decode(std.sys.Fs.read_text(std.path.join(sdir(root), "repo.json"))?)?
+}
+
+pub fn write_meta(move root: str, move meta: RepoMeta) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic(std.path.join(sdir(root), "repo.json"), std.bytes.of_str(std.json.encode(meta)))?
+}
+
+pub fn put_object(move root: str, move id: str, move json: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic(std.path.join(odir(root), "${id}.json"), std.bytes.of_str(json))?
+}
+
+pub fn get_object(root: str, id: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text(std.path.join(odir(root), "${id}.json"))?
+}
+
+pub fn object_exists(root: str, id: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.exists(std.path.join(odir(root), "${id}.json"))?
+}
+
+pub fn put_content(move root: str, move cid: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic(std.path.join(cdir(root), cid), bytes)?
+}
+
+pub fn get_content(root: str, cid: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.read(std.path.join(cdir(root), cid))?
+}
+
+// ---- serialized mutation guard (I1: concurrent ops merge, never a failed lock)
+// Callers hold std.sys.Fs.with_lock on <root>/.zygote/lock for each mutation.
+
+// write one op + bump head; caller must already hold the repo lock
+fn write_op_locked(root: str, move meta: RepoMeta, move actor: str, move command: str, move args: Vec<str>,
+                     move before: str, move after: str, move reason: str) -> Op
+    needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+    let seq = meta.head + 1
+    let payload = "op|${seq}|${enc_str(actor)}|${enc_str(command)}|${enc_str(before)}|${enc_str(after)}|${enc_str(reason)}"
+    let id = op_id(seq, payload)
+    let op = Op { seq, id, actor, command, args, before, after, reason, time_ns: std.perf.now_ns() }
+    std.sys.Fs.write(std.path.join(pdir(root), "${seq}.json"), std.bytes.of_str(std.json.encode(op)))?
+    write_meta(root.clone(), RepoMeta { version: meta.version, landed: clone_str_vec(meta.landed.view_of()), head: seq })?
+    op
+}
+
+// append one op under the repo lock and bump head; returns the Op
+pub fn append_op(move root: str, move actor: str, move command: str, move args: Vec<str>,
+                   move before: str, move after: str, move reason: str) -> Op
+    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    std.sys.Fs.with_lock(lock_path(root), std.os.FlockMode.Exclusive, { =>
+        let meta = read_meta(root)?
+        write_op_locked(root, meta, actor, command, args, before, after, reason)?
+    })?
+}
+
+// integrator landing (C2, O9, I4): appends change_id to landed under the repo
+// lock; returns the landed set. Idempotent: landing twice is a no-op returning
+// the current set (C4).
+pub fn land_change(move root: str, move change_id: str, move actor: str, move reason: str) -> Vec<str>
+    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    std.sys.Fs.with_lock(lock_path(root), std.os.FlockMode.Exclusive, { =>
+        let meta = read_meta(root)?
+        if meta.landed.contains(change_id.clone()) {
+            return clone_str_vec(meta.landed.view_of())
+        }
+        meta.landed.push(change_id.clone())
+        let landed = clone_str_vec(meta.landed.view_of())
+        write_op_locked(root, meta, actor, "land", vec1(change_id), "", "", reason)?
+        landed
+    })?
+}
+
+pub fn list_ops(root: str) -> Vec<Op> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let out = Vec.new<Op>()
+    for e in std.sys.Fs.list(pdir(root))? {
+        if !e.name.ends_with(".json") { continue }
+        let op: Op = std.json.decode(std.sys.Fs.read_text(std.path.join(pdir(root), e.name))?)?
+        out.push(op)
+    }
+    out.sort_by({ (a, b) -> std.Ordering => if a.seq < b.seq { std.Ordering.Less } else if a.seq > b.seq { std.Ordering.Greater } else { std.Ordering.Equal } })
+    out
+}
+
+// list object ids with a given prefix (e.g. "rs_", "ws_") or, with prefix "",
+// the 32-hex change ids
+pub fn list_ids(root: str, prefix: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = Vec.new<str>()
+    for e in std.sys.Fs.list(odir(root))? {
+        if !e.name.ends_with(".json") { continue }
+        let id = e.name.replace(".json", "")
+        if prefix.len() == 0 {
+            if id.len() == 32 && std.enc.is_lower_hex(id) { out.push(id) }
+        } else if id.starts_with(prefix) {
+            out.push(id)
+        }
+    }
+    out.sort()
+    out
+}
+
+pub fn is_landed(meta: RepoMeta, change_id: str) -> bool {
+    meta.landed.contains(change_id)
+}

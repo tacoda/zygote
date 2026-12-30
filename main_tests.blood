@@ -9,22 +9,26 @@ test "version_json is decodable JSON carrying name, version, wire" {
 }
 
 test "dispatch with no args returns help listing commands and error codes" {
-    let help = dispatch([])
-    let h: HelpInfo = std.json.decode(help)?
-    assert h.version == WIRE
-    assert h.commands.len() == 2
-    assert h.error_codes.contains("E_IMMUTABLE")
-    assert h.error_codes.contains("E_STALE_STATE")
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Random.Fixed } {
+        let help = dispatch([])
+        let h: HelpInfo = std.json.decode(help)?
+        assert h.version == WIRE
+        assert h.commands.len() > 2
+        assert h.error_codes.contains("E_IMMUTABLE")
+        assert h.error_codes.contains("E_STALE_STATE")
+    }
 }
 
 test "dispatch version returns version json; unknown command returns a structured error" {
-    let v = dispatch(["version"])
-    let vv: VersionInfo = std.json.decode(v)?
-    assert vv.version == VERSION
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Random.Fixed } {
+        let v = dispatch(["version"])
+        let vv: VersionInfo = std.json.decode(v)?
+        assert vv.version == VERSION
 
-    let err = dispatch(["frobnicate"])
-    let e: ErrorInfo = std.json.decode(err)?
-    assert e.code == "E_INVALID_ARG"
-    assert e.retryable == false
-    assert e.objects.len() == 0
+        let err = dispatch(["frobnicate"])
+        let e: ErrorInfo = std.json.decode(err)?
+        assert e.code == "E_INVALID_ARG"
+        assert e.retryable == false
+        assert e.objects.len() == 0
+    }
 }

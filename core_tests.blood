@@ -1,0 +1,116 @@
+namespace zygote
+
+// Phase 2 property tests (PLAN.md §6): algebra laws L1–L4 from MODEL.md §4,
+// plus pair-keyed conflict identity (t02 target) and resolution (L5).
+
+// deterministic pseudo-random change generator: same (seed, i) -> same change
+fn gen_change(seed: u64, i: u64) -> Change {
+    let r = std.rand.seeded(seed * 1000003 + i * 7919)
+    let id = "${std.enc.hex_str(std.bytes.of_str(std.text.show(r.next())))}${i}"
+    let tree = Map.new<str, str>()
+    let npaths = r.below(4)
+    let k = 0u64
+    while k <= npaths {
+        let path = "p${r.below(4)}"
+        let content = "c${r.below(3)}"
+        tree.insert(path, content)
+        k += 1
+    }
+    Change { id, parents: [], intent: "", tree, abandoned: false }
+}
+
+test "L1/L4: join state id is independent of the order changes are given in" (seed: u64) {
+    {
+        let seed = seed * 2654435761 + 12345
+        let rng = std.rand.seeded(seed)
+        let n = 1 + rng.below(3)
+        let ab = join(vec2c(gen_change(seed, 0), gen_change(seed, 1)), [])
+        let ba = join(vec2c(gen_change(seed, 1), gen_change(seed, 0)), [])
+        assert ab.state.id == ba.state.id
+        if n >= 3 {
+            let abc = join(vec3c(gen_change(seed, 0), gen_change(seed, 1), gen_change(seed, 2)), [])
+            let cba = join(vec3c(gen_change(seed, 2), gen_change(seed, 1), gen_change(seed, 0)), [])
+            let bca = join(vec3c(gen_change(seed, 1), gen_change(seed, 2), gen_change(seed, 0)), [])
+            assert abc.state.id == cba.state.id
+            assert abc.state.id == bca.state.id
+        }
+    }
+}
+
+test "L3: join is idempotent — join(A,A) == join(A)" (seed: u64) {
+    let seed = seed * 40503 + 777
+    let single = join(vec1c(gen_change(seed, 0)), [])
+    let twice = join(vec2c(gen_change(seed, 0), gen_change(seed, 0)), [])
+    assert single.state.id == twice.state.id
+}
+
+fn vec2c(move a: Change, move b: Change) -> Vec<Change> {
+    let v = Vec.new<Change>()
+    v.push(a)
+    v.push(b)
+    v
+}
+
+fn vec3c(move a: Change, move b: Change, move c: Change) -> Vec<Change> {
+    let v = Vec.new<Change>()
+    v.push(a)
+    v.push(b)
+    v.push(c)
+    v
+}
+
+fn vec1c(move a: Change) -> Vec<Change> {
+    let v = Vec.new<Change>()
+    v.push(a)
+    v
+}
+
+test "t02: conflict identity is pair-keyed — same pair, either order, same id" {
+    let a = gen_change(42, 0)
+    let b = gen_change(42, 1)
+    // force a disagreement on p0
+    let ca = Change { id: a.id.clone(), parents: [], intent: "", tree: map1("p0", "cA"), abandoned: false }
+    let cb = Change { id: b.id.clone(), parents: [], intent: "", tree: map1("p0", "cB"), abandoned: false }
+    let ab = join(vec2c(ca, cb), [])
+    let ba = join(vec2c(Change { id: b.id.clone(), parents: [], intent: "", tree: map1("p0", "cB"), abandoned: false }, Change { id: a.id.clone(), parents: [], intent: "", tree: map1("p0", "cA"), abandoned: false }), [])
+    assert ab.state.id == ba.state.id
+    assert ab.conflicts.len() == 1
+    assert ba.conflicts.len() == 1
+    assert ab.conflicts.get_cloned(0).unwrap_or(Conflict { id: "", change_a: "", change_b: "", path: "", r#region: "", content_a: "", content_b: "" }).id == ba.conflicts.get_cloned(0).unwrap_or(Conflict { id: "", change_a: "", change_b: "", path: "", r#region: "", content_a: "", content_b: "" }).id
+    let cf = ab.conflicts.get_cloned(0).unwrap_or(Conflict { id: "", change_a: "", change_b: "", path: "", r#region: "", content_a: "", content_b: "" })
+    assert cf.id == conflict_id(cf.change_a.clone(), cf.change_b.clone(), "p0", "")
+    assert cf.id == conflict_id(cf.change_b.clone(), cf.change_a.clone(), "p0", "")  // order-free
+}
+
+fn map1(move k: str, move v: str) -> Map<str, str> {
+    let m = Map.new<str, str>()
+    m.insert(k, v)
+    m
+}
+
+test "L5: a resolution settles its conflict pair everywhere, forever" {
+    let ca = Change { id: "aa", parents: [], intent: "", tree: map1("p0", "cA"), abandoned: false }
+    let cb = Change { id: "bb", parents: [], intent: "", tree: map1("p0", "cB"), abandoned: false }
+    let j1 = join(vec2c(ca, cb), [])
+    assert j1.state.conflicts.len() == 1
+    let cf = j1.conflicts.get_cloned(0).unwrap_or(Conflict { id: "", change_a: "", change_b: "", path: "", r#region: "", content_a: "", content_b: "" })
+    let cf_id = cf.id.clone()
+    let rs = make_resolution(cf, "cA".clone())
+    assert rs.id == resolution_id(cf_id.clone(), "cA")
+    let rs2 = Resolution { id: rs.id.clone(), conflict: rs.conflict.clone(), result: rs.result.clone(), superseded: true }
+    let j2 = join(vec2c(Change { id: "aa", parents: [], intent: "", tree: map1("p0", "cA"), abandoned: false }, Change { id: "bb", parents: [], intent: "", tree: map1("p0", "cB"), abandoned: false }), [rs])
+    assert j2.state.conflicts.len() == 0
+    assert j2.state.tree.lookup("p0") == .Some("cA")
+    // superseded resolution no longer applies (undo)
+    let j3 = join(vec2c(Change { id: "aa", parents: [], intent: "", tree: map1("p0", "cA"), abandoned: false }, Change { id: "bb", parents: [], intent: "", tree: map1("p0", "cB"), abandoned: false }), [rs2])
+    assert j3.state.conflicts.len() == 1
+}
+
+test "I2/I8: state id is a pure function of content — same tree+conflicts, same id" {
+    let s1 = make_state(map1("a.txt", "c1"), clone_str_vec(["cf_x"]))
+    let s2 = make_state(map1("a.txt", "c1"), clone_str_vec(["cf_x"]))
+    assert s1.id == s2.id
+    assert s1.id.starts_with("st_")
+    let s3 = make_state(map1("a.txt", "c2"), clone_str_vec(["cf_x"]))
+    assert s3.id != s1.id
+}

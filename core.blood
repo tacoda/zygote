@@ -1,0 +1,238 @@
+namespace zygote
+
+// ============================================================================
+// core.blood — Zygote core algebra (PLAN.md §6, MODEL.md §1–§4).
+// Pure functions over plain vocabulary (C1): change, state, conflict,
+// resolution, operation, actor. The only host access is random id generation.
+// ============================================================================
+
+// ---- objects (MODEL.md §1) -------------------------------------------------
+
+@derive(std.Json)
+pub struct Change {
+    id: str              // 32 lowercase hex, random at creation
+    parents: Vec<str>    // change ids
+    intent: str          // structured intent (C5); "" until describe
+    tree: Map<str, str>  // path -> content id (64 hex blake3 of bytes)
+    abandoned: bool      // tombstone (undo of new); content stays addressable (I5)
+}
+
+@derive(std.Json)
+pub struct Conflict {
+    id: str          // cf_ + 16 hex, pair-keyed (M6)
+    change_a: str
+    change_b: str
+    path: str
+    r#region: str      // "" = whole file in v0
+    content_a: str
+    content_b: str
+}
+
+@derive(std.Json)
+pub struct Resolution {
+    id: str          // rs_ + 16 hex = blake3(conflict_id, result)
+    conflict: str    // conflict id this settles
+    result: str      // content id chosen
+    superseded: bool // undo of resolve marks this; never deleted (I5)
+}
+
+@derive(std.Json)
+pub struct State {
+    id: str              // st_ + 64 hex, blake3 of the canonical encoding (M1)
+    tree: Map<str, str>  // path -> content id (deterministic winner)
+    conflicts: Vec<str>   // sorted conflict ids present in this state
+}
+
+@derive(std.Json)
+pub struct Op {
+    seq: u64
+    id: str          // op_<seq>_<8hex>
+    actor: str
+    command: str
+    args: Vec<str>
+    before: str      // JSON of affected object before ("" if none)
+    after: str       // JSON of affected object after
+    reason: str
+    time_ns: u64
+}
+
+@derive(std.Json)
+pub struct Workspace {
+    id: str        // ws_<slug>
+    slug: str
+    owner: str     // actor
+    target: str    // change id or state id
+    active: bool
+}
+
+// ---- ids -------------------------------------------------------------------
+
+pub fn content_id(bytes: [u8]) -> str {
+    std.enc.hex_32(std.hash.blake3(bytes))
+}
+
+// 126 random bits as 32 lowercase hex (change ids, MODEL.md §1)
+pub fn random_change_id() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let b = std.bytes.Bytes.new()
+    b.push_u64_be(std.rand.below(std.rand.Bound(1u64 << 63))?)
+    b.push_u64_be(std.rand.below(std.rand.Bound(1u64 << 63))?)
+    std.enc.hex_str(b.view_of())
+}
+
+fn enc_str(x: str) -> str { "${x.len()}:$x" }
+
+// pair-keyed conflict identity (MODEL.md §1, M6): blake3 over the sorted
+// change pair + path + r#region, first 8 bytes hex. The t02 target: identity
+// depends on the pair, not on discovery order.
+pub fn conflict_id(move a: str, move b: str, move path: str, move r#region: str) -> str {
+    let lo = if a <= b { a.clone() } else { b.clone() }
+    let hi = if a <= b { b.clone() } else { a.clone() }
+    let payload = "cf|${enc_str(lo)}|${enc_str(hi)}|${enc_str(path)}|${enc_str(r#region)}"
+    "cf_${std.enc.hex_str(std.hash.blake3(std.bytes.of_str(payload))[0..8])}"
+}
+
+pub fn resolution_id(move conflict: str, move result: str) -> str {
+    let payload = "rs|${enc_str(conflict)}|${enc_str(result)}"
+    "rs_${std.enc.hex_str(std.hash.blake3(std.bytes.of_str(payload))[0..8])}"
+}
+
+pub fn op_id(seq: u64, payload: str) -> str {
+    "op_${seq}_${std.enc.hex_str(std.hash.blake3(std.bytes.of_str(payload))[0..4])}"
+}
+
+// ---- canonical state encoding (I2, I8) -------------------------------------
+
+pub fn clone_str_vec(v: [str]) -> Vec<str> {
+    let out = Vec.new<str>()
+    for x in v { out.push(x.clone()) }
+    out
+}
+
+fn map_get(tree: Map<str, str>, k: str) -> str {
+    match tree.lookup(k) {
+        .Some(v) => v,
+        .None => "",
+    }
+}
+
+pub fn canonical_state(tree: Map<str, str>, conflicts: [str]) -> str {
+    let keys = Vec.new<str>()
+    for k in tree.keys_view() { keys.push(k.clone()) }
+    keys.sort()
+    let parts = Vec.new<str>()
+    for k in keys.view_of() {
+        let v = map_get(tree, k.clone())
+        parts.push("t|${enc_str(k)}|${enc_str(v)}")
+    }
+    let cs = clone_str_vec(conflicts)
+    cs.sort()
+    for c in cs.view_of() { parts.push("c|${enc_str(c)}") }
+    std.text.join(parts, "\n")
+}
+
+pub fn make_state(move tree: Map<str, str>, move conflicts: Vec<str>) -> State {
+    let cs = clone_str_vec(conflicts.view_of())
+    cs.sort()
+    let enc = canonical_state(tree, cs.view_of())
+    let id = "st_${std.enc.hex_32(std.hash.blake3(std.bytes.of_str(enc)))}"
+    State { id, tree, conflicts: cs }
+}
+
+// ---- join (M3, M4, L1–L4) ---------------------------------------------------
+//
+// join(S) folds the changes of S in ascending change-id order, so the result
+// never depends on the order the set was given in. A path set to different
+// contents by different changes produces one pair-keyed conflict per
+// disagreeing pair (M6); a resolution settles its pair everywhere, forever
+// (L5). The stored value for a conflicted path is deterministic: the max
+// content id, or the max resolution result once every pair is resolved.
+
+pub struct JoinResult {
+    state: State
+    conflicts: Vec<Conflict>
+}
+
+fn cmp_str(a: str, b: str) -> std.Ordering {
+    if a < b { std.Ordering.Less } else if a > b { std.Ordering.Greater } else { std.Ordering.Equal }
+}
+
+pub fn join(move changes: Vec<Change>, resolutions: [Resolution]) -> JoinResult {
+    changes.sort_by({ (a, b) -> std.Ordering => cmp_str(a.id, b.id) })
+
+    // conflict id -> result, skipping superseded resolutions
+    let res = Map.new<str, str>()
+    for r in resolutions {
+        if !r.superseded { res.insert(r.conflict.clone(), r.result.clone()) }
+    }
+
+    // path -> ["<change>|<content>", ...] in ascending change order
+    let paths = Map.new<str, Vec<str>>()
+    for ch in changes.view_of() {
+        for k in ch.tree.keys_view() {
+            let v = map_get(ch.tree, k.clone())
+            let list = match paths.lookup(k.clone()) {
+                .Some(lv) => clone_str_vec(lv.view_of()),
+                .None => Vec.new<str>(),
+            }
+            let list = list
+            list.push("${ch.id}|$v")
+            paths.insert(k.clone(), list)
+        }
+    }
+
+    let tree = Map.new<str, str>()
+    let conflict_ids = Vec.new<str>()
+    let conflict_objs = Vec.new<Conflict>()
+
+    for path in paths.keys_view() {
+        let list = match paths.lookup(path.clone()) {
+            .Some(lv) => clone_str_vec(lv.view_of()),
+            .None => Vec.new<str>(),
+        }
+        let n = list.len()
+        let winner = ""
+        let any_disagree = false
+        let all_resolved = true
+        let res_max = ""
+        let i = 0u64
+        while i < n {
+            let ci = contrib_content(list.get_cloned(i).unwrap_or(""))
+            let ai = contrib_change(list.get_cloned(i).unwrap_or(""))
+            if ci > winner { winner = ci.clone() }
+            let j = i + 1
+            while j < n {
+                let cj = contrib_content(list.get_cloned(j).unwrap_or(""))
+                let aj = contrib_change(list.get_cloned(j).unwrap_or(""))
+                if ci != cj {
+                    any_disagree = true
+                    let cf = conflict_id(ai.clone(), aj.clone(), path.clone(), "")
+                    match res.lookup(cf.clone()) {
+                        .Some(r) => { if r > res_max { res_max = r.clone() } }
+                        .None => {
+                            conflict_ids.push(cf.clone())
+                            all_resolved = false
+                            conflict_objs.push(Conflict { id: cf, change_a: ai.clone(), change_b: aj.clone(), path: path.clone(), r#region: "", content_a: ci.clone(), content_b: cj.clone() })
+                        }
+                    }
+                }
+                j += 1
+            }
+            i += 1
+        }
+        let value = if any_disagree && all_resolved { res_max } else { winner }
+        tree.insert(path.clone(), value)
+    }
+
+    let state = make_state(tree, conflict_ids)
+    JoinResult { state, conflicts: conflict_objs }
+}
+
+fn contrib_change(c: str) -> str { c.split("|").get_cloned(0).unwrap_or("") }
+fn contrib_content(c: str) -> str { c.split("|").get_cloned(1).unwrap_or("") }
+
+// ---- resolution (L5) --------------------------------------------------------
+
+pub fn make_resolution(move conflict: Conflict, move result: str) -> Resolution {
+    let id = resolution_id(conflict.id.clone(), result.clone())
+    Resolution { id, conflict: conflict.id, result, superseded: false }
+}
