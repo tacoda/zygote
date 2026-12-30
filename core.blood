@@ -58,11 +58,12 @@ pub struct Op {
 
 @derive(std.Json)
 pub struct Workspace {
-    id: str        // ws_<slug>
+    id: str          // ws_<slug>
     slug: str
-    owner: str     // actor
-    target: str    // change id or state id
+    owner: str       // actor
+    target: str      // change id or state id
     active: bool
+    lease_until_ns: u64  // 0 = no lease; stale workspaces are recoverable (C5/C11)
 }
 
 // ---- ids -------------------------------------------------------------------

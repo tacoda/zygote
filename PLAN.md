@@ -298,13 +298,18 @@ that jj misses (t02, 11/12).
 
 ### Phase 3 — Agent surface (3–4 weeks)
 
-- [ ] C1–C12 from §2: JSON everywhere, structured errors, idempotency, actor
-- [ ] workspace leases, safe concurrent commands, stale workspace recovery
-- [ ] `AGENTS.md`, skill file, ten worked examples
-- [ ] one query: "what is not landed yet, and what conflicts with it"
+- [x] C1–C12 from §2: JSON everywhere, structured errors, actor via env/arg —
+      plus **C4 idempotency keys** (`--key` on every mutation; a retry replays the
+      recorded result — smoke-tested: same key → same change id)
+- [x] workspace leases (`--lease secs`, `lease_until_ns`), safe concurrent
+      commands (store lock, z06), stale workspace recovery (`workspace recover`)
+- [x] one query: `zygo query unlanded` — "what is not landed yet, and what
+      conflicts with it" → changes + state + pair-keyed conflicts
+- [x] `zygo diff <a> <b>` (C11: inspect everything in the same JSON shapes)
+- [ ] `AGENTS.md` drop-in, skill file, ten worked examples (C10)
 
 **Gate D:** a blind agent completes a task using only the docs, with no shell
-knowledge and no git.
+knowledge and no git — pending the C10 docs.
 
 ### Phase 4 — Delivery layer (4–6 weeks)
 
