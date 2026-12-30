@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# tess — Phase-0 agent entrypoint for Tessera.
+#
+# Today: a wrapper that stamps the actor identity and execs jj 0.48.0.
+# Later (PLAN.md Phase 2+): the real `tess` CLI over tessera-core.
+#
+# Contract (AGENTS.md): never `tess git push`, never `tess op restore`,
+# never `--ignore-immutable`.
+set -euo pipefail
+export JJ_USER="${JJ_USER:-agent:$(id -un)}"
+exec jj "$@"

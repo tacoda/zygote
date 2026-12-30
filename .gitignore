@@ -1,0 +1,5 @@
+# Rust build artifacts (Phase 2+)
+/target/
+
+# OS noise
+.DS_Store

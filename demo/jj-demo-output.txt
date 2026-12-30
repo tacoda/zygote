@@ -1,0 +1,83 @@
+
+=== 1. init ===
+Warning: This setting will only impact future commits.
+The author of the working copy will stay " <>".
+To change the working copy author, use "jj metaedit --update-author".
+Warning: This setting will only impact future commits.
+The author of the working copy will stay " <>".
+To change the working copy author, use "jj metaedit --update-author".
+Working copy  (@) now at: wqyrlqtx 93ee95b8 base: fruit list
+Parent commit (@-)      : zzzzzzzz 00000000 (empty) (no description set)
+default (current): . wqyrlqtx 93ee95b8 base: fruit list
+jj-demo-ws-a: ../jj-demo-ws-a vkmssszl 4f5d23ef (empty) (no description set)
+jj-demo-ws-b: ../jj-demo-ws-b ovqowwtq 25d5cb8a (empty) (no description set)
+
+=== 2. agent A in its own workspace: edit + describe (no add, no stage) ===
+fruit.txt | 2 +-
+1 file changed, 1 insertion(+), 1 deletion(-)
+
+=== 3. agent B: conflicting edit, same lines ===
+ok
+
+=== 4. merge A and B: command SUCCEEDS; conflict becomes data in the commit ===
+Working copy  (@) now at: sysmwzvz b30466a7 (conflict) (empty) merge A+B
+Parent commit (@-)      : vkmssszl 9d70cbff A: grape -> grapefruit
+Parent commit (@-)      : ovqowwtq 1ee13f7b B: uppercase
+Added 0 files, modified 1 files, removed 0 files
+Warning: There are unresolved conflicts at these paths:
+fruit.txt    2-sided conflict
+exit_code=0
+The working copy has no changes.
+Working copy  (@) : sysmwzvz b30466a7 (conflict) (empty) merge A+B
+Parent commit (@-): vkmssszl 9d70cbff A: grape -> grapefruit
+Parent commit (@-): ovqowwtq 1ee13f7b B: uppercase
+Warning: There are unresolved conflicts at these paths:
+fruit.txt    2-sided conflict
+
+=== 5. the working copy shows markers, but the repo is fine ===
+<<<<<<< conflict 1 of 1
+%%%%%%% diff from: wqyrlqtx 93ee95b8 "base: fruit list"
+\\\\\\\        to: vkmssszl 9d70cbff "A: grape -> grapefruit"
+ apple
+-grape
++grapefruit
+ orange
++++++++ ovqowwtq 1ee13f7b "B: uppercase"
+APPLE
+GRAPE
+ORANGE
+>>>>>>> conflict 1 of 1 ends
+sysmwzvzqnyo conflict=true merge A+B
+
+=== 6. resolve by editing the file; nothing was blocked while unresolved ===
+sysmwzvzqnyo conflict=false merge A+B (resolved)
+
+=== 7. operation log: every command recorded; jj undo reverses ===
+d522a17fae90 describe commit c4fd1a6bddc6d5cd65058996c2037f9c9bc06f6b
+9ef78a2fc7d6 snapshot working copy
+9241059a4473 new empty commit
+45eadfe13526 describe commit 80328c4734934d1d71835c4dc039cbd83799b4b2
+0b9996fe647e snapshot working copy
+Undid operation: d522a17fae90 (2026-12-30 11:30:32) describe commit c4fd1a6bddc6d5cd65058996c2037f9c9bc06f6b
+Restored to operation: 9ef78a2fc7d6 (2026-12-30 11:30:32) snapshot working copy
+Working copy  (@) now at: sysmwzvz c4fd1a6b merge A+B
+Parent commit (@-)      : vkmssszl 9d70cbff A: grape -> grapefruit
+Parent commit (@-)      : ovqowwtq 1ee13f7b B: uppercase
+
+=== 8. absorb: a fix folds into the commit that introduced the line ===
+Absorbed changes into 1 revisions:
+  ptwztpus 6a1f3ca5 add kiwi
+Rebased 1 descendant commits.
+Working copy  (@) now at: wspztluz d03aba81 (empty) followup fix
+ptwztpusourv add kiwi
+wspztluzruxz followup fix
+
+=== 9. machine-readable state (json template) ===
+{"change":"vkmssszlylqn","desc":"A: grape -> grapefruit","conflict":false}
+{"change":"wqyrlqtxuslt","desc":"base: fruit list","conflict":false}
+{"change":"zzzzzzzzzzzz","desc":"","conflict":false}
+
+=== 10. fence: immutable_heads makes landed commits unrewritable ===
+Error: Commit 93ee95b86047 is immutable
+Hint: Could not modify commit: wqyrlqtx 93ee95b8 landed | base: fruit list
+Hint: Immutable commits are used to protect shared history.

@@ -1,0 +1,435 @@
+# PLAN — Tessera, an agent-first VCS
+
+Companion to `PROPERTIES.md`. This is the work plan: what to build, in what
+order, and what "done" means.
+
+**What it is.** A version control system whose primary user is an agent. Agents
+use it directly — a short CLI and a JSON API, no git underneath. Later it is
+the storage and delivery layer behind **Kiln** — Kiln speaks to `tessd` over
+HTTP/JSON — replacing git there, enabling features git cannot express, and
+retiring what git forced Kiln to do.
+
+**What it is not.** A general-purpose git replacement. A hosting product. A CI
+system. A code review UI.
+
+---
+
+## 1. Position
+
+| | |
+|---|---|
+| Primary user | the agent: one short command, JSON in and out |
+| Second user | Kiln: speaks to `tessd` over HTTP/JSON, exposes it through the browser UI |
+| Relationship to git | compatible through a bridge for import/export and Kiln's mirrors; **not** the internal model |
+| Relation to jj | jj is the stand-in and the reference, not the product. Its workflow is the behaviour to match |
+| Relation to pijul | its model (commuting changes, pair-keyed conflict resolution) is the target |
+| Language | **Blood** (blood-lang.org, 0.0.25 pinned, `~/.blood/bin/blood`). Core package `tessera-core`, the `tess` CLI, the `tessd` HTTP service. Kiln stays Rust and reaches the core over HTTP/JSON, not by embedding |
+| Licence | MIT, like Kiln |
+
+**Two shells, one core.** The same semantics must hold whether the caller is an
+agent on a laptop or Kiln's server:
+
+```
+tess          local CLI, works on a directory, no server required
+tessd         HTTP/JSON service that Kiln speaks to (and remote agents can too)
+tessera-core  the library both use
+```
+
+**Name.** Tessera. The command is `tess` — four letters, like `git`. A tessera is one tile of a mosaic; a change is a tile and a state is the picture.
+
+---
+
+## 2. The agent requirement — what "used directly by agents" means
+
+These are interface contracts, not aspirations.
+
+- **C1 — vocabulary.** state · change · workspace · conflict · resolution ·
+  candidate · evidence · landing · operation · actor. Ten nouns. No synonyms.
+- **C2 — ids.** Every object has a stable id with a documented format and a
+  short form for citation. `change` ids survive rewrite; `state` ids are content
+  derived; `operation` ids are ordered.
+- **C3 — machine output by default.** Every read returns JSON. Every error is
+  structured: code, object ids, message, hint, retryable flag.
+- **C4 — idempotent.** Every mutation accepts an idempotency key. A retry after
+  a timeout is safe.
+- **C5 — explicit arguments.** No ambient state. No "current branch". The
+  workspace is an argument, never an environment.
+- **C6 — non-interactive.** No editor, no pager, no prompt, no TTY.
+- **C7 — deterministic.** Same inputs and same state give the same answer and
+  the same ids, on any machine.
+- **C8 — versioned interface.** Wire and output schemas carry a version.
+  `tess version --json` is the first call every agent makes.
+- **C9 — discoverable.** `tess help --json` lists every command, argument,
+  and error code. No man pages required.
+- **C10 — docs an agent can read.** An `AGENTS.md` a repo can drop in, a skill
+  file, and worked examples of the ten core commands.
+- **C11 — no wizardry.** An agent can inspect everything: `tess log`, `tess op
+  log`, `tess state`, `tess diff`, with the same JSON shapes it writes with.
+- **C12 — actor identity.** Every call names its actor. In local mode the actor
+  is taken from env/arg; in server mode it comes from auth, never from the client.
+
+---
+
+## 3. Concurrent delivery — what the system must support
+
+Patrick Debois' six delivery tensions (concurrent.cd) and the answer the
+system must give for each.
+
+| Tension | The question | The system's answer | Where |
+|---|---|---|---|
+| **Plan** | What runs at once, what waits? | outside the VCS (orchestrator) | — |
+| **Isolate** | When is a branch not enough? | a **workspace** is a view, not a copy; cheap to make, disposable, one per agent | §4 |
+| **Coordinate** | What if agents touch the same surface? | a **conflict is a value** with identity (pair of changes); an in-flight conflict is discovered when the join is computed, not when the agent is stopped | §4 |
+| **Integrate** | How do many changes land without a queue bottleneck? | a **candidate** is a named set of changes; a **landing** is an append to the landed set, serialized by one writer | §4 |
+| **Verify** | Who judges the combined outcome? | **evidence** is keyed by state id — what was tested is exactly what lands; but correctness is review + rollout | §3.1 |
+| **Remember** | What survives the agent? | the **operation log** + the change's **intent** record | §4 |
+
+### 3.1 Correctness — what the system can promise
+
+It cannot promise that the combination is *correct*. "A clean merge can still
+be wrong" (Debois). What it can promise:
+
+1. A combination is a **named object** — `join(S)` for a set of changes `S`.
+   The result depends only on `S`, not on the order the changes were applied.
+2. **Evidence is keyed by that id.** A verdict is a claim about a state, not
+   about a moving branch tip.
+3. **A conflict is a work item** with an owner, not an error that disappears
+   at the next rebase.
+
+The rest is tests on the combined state, contract checks, independent review,
+and a canary. This split is not optional: CI and gates cover only what someone
+wrote a check for. See `PROPERTIES.md` M1–M9 and §7 of this plan.
+
+---
+
+## 4. Architecture and data model
+
+### 4.1 Layers
+
+```
+L5  shells      tess CLI · tessd HTTP/JSON · git bridge · Kiln UI
+L4  delivery    candidate · evidence · landing · conflict item · annotation · ACL
+L3  operations  workspace · operation log · undo · session
+L2  model       change · state · join · conflict · resolution
+L1  store       content-addressed, append-only, blake3 addressed
+```
+
+L2 is the part that must be got right. L3 and L4 are what agents and Kiln
+actually touch. L1 may start simple.
+
+### 4.2 Objects
+
+| Object | Key fields | Notes |
+|---|---|---|
+| `actor` | id, kind (human/agent/service), model, session | from auth in server mode |
+| `change` | change_id (stable), parents, intent, description, content | unit of work |
+| `state` | state_id (content hash), set of change ids | a named repository state |
+| `conflict` | id = (change_a, change_b, path, region), sides, status, owner | a value, not an error |
+| `resolution` | conflict_id, result, actor | applies to that pair everywhere |
+| `workspace` | id, owner actor, checked-out state, lease | disposable view |
+| `operation` | id, actor, command, args, before/after, time, reason | append-only log |
+| `candidate` | id, set of change ids, base, state_id, status | a proposed landing |
+| `evidence` | state_id, check, verdict, actor, time, log ref | valid only for that state_id |
+| `landing` | candidate, state_id, actor, time, seq | append-only, one writer |
+| `annotation` | anchor (change + content id), body, author | anchored to content, not line |
+| `policy` | actor/role, allowed ops, protected paths | enforced server-side |
+
+### 4.3 Storage decision (settle in Phase 1)
+
+- Blood (0.0.25); content-addressed files by blake3; a small manifest/index per repo.
+- One repo = one directory (or one file). Keep it simple; profiles decide.
+- Do not depend on `jj-lib` or `libpijul`; study them. Git bridge: a native
+  Blood implementation, or FFI to libgit2 via an `allow_ffi` dep — decide in
+  Phase 1.
+- Everything append-only; garbage collection by reachability only.
+
+---
+
+## 5. Kiln integration
+
+Kiln is a self-hosted change system built on git. The swap keeps every Kiln
+feature and replaces the mechanism under it.
+
+### 5.1 What Kiln uses git for today (from the code)
+
+| Kiln surface | git mechanism | file |
+|---|---|---|
+| repository storage | bare repo on disk (`git init --bare`) | `src/support/git.rs` |
+| clone, fetch, push | git smart HTTP, `git-http-backend` at `/git/{id}` | `src/http/handlers/git.rs` |
+| change request | branch `change/{n}` cut from trunk | `src/actions/open_change_request.rs` |
+| editing surface | attached worktree on disk | `src/support/worktree.rs` |
+| evidence key | `Build.branch` + `Build.sha` | `src/models/build.rs` |
+| landing | fast-forward trunk onto branch tip; trunk must not have moved | `src/actions/land_change_request.rs` |
+| review gate | approval at a sha, or agent run on the passing firing | `src/actions/land_change_request.rs` |
+| diff comments | anchored by path + line | `src/models/diff_comment.rs` |
+| mirrors | push a branch to GitHub, GitLab, Bitbucket, Gitea | `src/workflows/sync_mirror.rs`, `src/models/mirror.rs` |
+
+### 5.2 Replacement map
+
+| today (git) | becomes (Tessera) |
+|---|---|
+| branch per change request | **candidate** — a named set of changes |
+| worktree per change request | **workspace** |
+| commit sha | **change id** + **state id** |
+| fast-forward trunk | **landing** — append to the landed set |
+| `Build.sha` | `Build.state_id` |
+| "trunk moved since the branch was cut" | "this candidate's state differs from the state that was tested" — a query, not a failure |
+| diff comment at path+line | **annotation** anchored to a change + content id |
+| conflict resolved by hand in a worktree | **conflict item** + resolution change |
+| `git pull/merge/rebase` | not exposed; join is computed |
+| `git push` to trunk | landing controller only |
+
+### 5.3 Migration — strangler, per repository
+
+1. **Import.** Read a git repo into the store. Decide: full history as changes
+   (good for blame) or trunk tip as a base state plus open change requests.
+2. **Flag per repository**: `vcs = "git" | "tessera"`. New repositories start on Tessera.
+3. **Dual-write window**: every landing also pushes to git trunk (the bridge), so
+   GitLab-style mirrors and external clones keep working.
+4. **Read path**: Kiln UI reads from Tessera for that repo (candidates, states).
+5. **Write path**: land through Tessera; git becomes an export.
+6. **Retire** the git path when a repository has X days on Tessera with no incident.
+7. **Rollback is always possible**: Tessera → git export exists for any state.
+
+### 5.4 What Kiln keeps, enables, retires
+
+**Keeps**: workflows (TOML), firings/builds, agent runs, evidence gate,
+discussions, issues, floor plan, mirrors (via the bridge).
+
+**Enables (new)**:
+- conflict ledger — conflicts as work items with owners, in the UI
+- candidates as sets — see in-flight states and what they combine to
+- evidence bound to a state id — no stale-sha approvals
+- change graph — a readable view of what depends on what
+- workspaces list, lease, cleanup
+- per-change undo and operation history in the UI
+- annotations that do not move when lines move
+- blue-green / canary candidate sets (`join(S)` tested before landing)
+- multi-parent landing without merge commits
+
+**Retires (sunset)**:
+- change-request branches (`change/{n}`) and `head_branch`
+- "trunk moved" refusals and the rebase-and-re-fire cycle
+- fast-forward-only landing
+- worktree path bookkeeping
+- merge-commit shas in `ChangeRequest.merge_commit_sha`
+- the diff-comment "line" anchor (becomes content anchor)
+- the git smart-HTTP paths for Tessera repositories (bridge keeps a read-only git view)
+
+### 5.5 UI (later)
+
+- candidate list for a repository, state of each, conflicts
+- conflict workbench: sides, resolution, owner, history
+- state diff: diff of joins, not of two branches
+- evidence panel: check, canvas, state id, actor, time
+- change graph: changes, candidates, landings
+- operation history + undo per workspace
+- workspace/lease admin
+
+---
+
+## 6. Phases
+
+Each phase has a gate. Do not start the next until the gate passes.
+
+### Phase 0 — Baseline on jj (2 weeks) — stand-in, not the product
+
+- [ ] Pin jj version; one shared repo config; `jj workspace add` per agent
+- [ ] Fence: `revset-aliases."immutable_heads()" = "trunk() | landed()"`
+- [ ] Single serialized integrator writes `landed`
+- [ ] Wrapper sets `JJ_USER="agent:<id>"`; `jj op log` kept as journal
+- [ ] `.gitignore` hygiene; `jj sparse set`; `jj util gc` timer
+- [ ] Agent contract: no `jj git push`, no `jj op restore`, no `--ignore-immutable`
+
+**Gate A:** 20+ concurrent agent sessions, one repo, zero lost work, zero
+wedged repos, every action undoable.
+
+### Phase 1 — Spec and conformance suite (3 weeks)
+
+The thing that makes the rest testable.
+
+- [ ] `MODEL.md`: objects, operations, ids, invariants, algebra laws
+- [ ] `conformance/`: the tests from `PROPERTIES.md` §7, runnable against any
+      implementation (first against a jj adapter, later against Tessera)
+- [ ] id formats, wire schema, error-code table
+- [ ] storage decision + benchmark skeleton
+
+**Gate B:** the suite runs and reports jj at 11/12. The one failure (pair-keyed
+conflict identity) is the target.
+
+### Phase 2 — Core engine v0 (6–8 weeks)
+
+- [ ] Blood package skeleton: `package.blood`, `*.blood` sources, `blood check`
+      + `blood test` wired as the gate loop (conventions per `~/tacoda/harmonograph`)
+- [ ] content store, change, state, join, conflict, resolution
+- [ ] pair-keyed conflict identity from the start
+- [ ] workspace, operation log, undo
+- [ ] `tess` CLI, read and write paths
+- [ ] property tests: join is commutative, associative, idempotent; state id is
+      independent of application order; nothing is lost; concurrent ops merge
+
+**Gate C:** acceptance tests 1, 2, 3, 5, 6, 7, 8, 12 pass locally.
+
+### Phase 3 — Agent surface (3–4 weeks)
+
+- [ ] C1–C12 from §2: JSON everywhere, structured errors, idempotency, actor
+- [ ] workspace leases, safe concurrent commands, stale workspace recovery
+- [ ] `AGENTS.md`, skill file, ten worked examples
+- [ ] one query: "what is not landed yet, and what conflicts with it"
+
+**Gate D:** a blind agent completes a task using only the docs, with no shell
+knowledge and no git.
+
+### Phase 4 — Delivery layer (4–6 weeks)
+
+- [ ] candidate (set of changes + base) and its state id
+- [ ] evidence keyed by state id; invalidation query after a landing
+- [ ] landing: append-only, one writer, admission = evidence for that state
+- [ ] conflict items, annotations, policy/ACL
+- [ ] "remember": intent record per change
+
+**Gate E:** for any landed change, one command answers which set was tested,
+by whom, with what result, on which state id.
+
+### Phase 5 — Kiln integration (6–10 weeks)
+
+- [ ] adapter behind `vcs = "tessera"` per repository; import from git
+- [ ] git bridge: export a state to a git branch; push to mirrors
+- [ ] dual-write window; rollback path
+- [ ] read path in Kiln UI: candidates, states, conflicts
+- [ ] UI-lite: candidate list + conflict list
+
+**Gate F:** one real Kiln repository on Tessera in production; mirrors still
+work; rollback tested.
+
+### Phase 6 — Full UI (parallel from Phase 5)
+
+- [ ] candidate timeline, conflict workbench, state diff, evidence panel,
+      change graph, operation history
+
+### Phase 7 — Commutation layer (research, later)
+
+- [ ] line-based change identity with anchors; independent changes commute
+- [ ] order-preserving join; ambiguity becomes an explicit conflict
+- [ ] study `libpijul` and `jj-lib`; build vs reuse decided
+
+**Gate G:** acceptance tests 3 and 5 of `PROPERTIES.md` pass on the reference
+workload. If not, stop at Phase 4 — the product stands without it.
+
+### Phase 8 — Hardening (continuous)
+
+Crash safety, GC by reachability, concurrent op-log, scale test (100 agents,
+10k changes), format migration policy, versioned CLI contract.
+
+---
+
+## 7. Testing the system itself
+
+A VCS must be verified like a compiler, not like a feature.
+
+- **Conformance suite** (Phase 1) — the contract; every implementation runs it.
+- **Algebra property tests** — join laws, id determinism, commutation, order
+  independence. Random sets of random changes.
+- **Model-based tests** — random operation sequences, compare against a simple
+  reference model (a map of states), check invariants after every step.
+- **Fault injection** — kill mid-operation; the repo must reopen to a
+  consistent state, never half-applied.
+- **Fuzz the parser** — ids, diffs, CLI arguments.
+- **Differential tests of the git bridge** — what Tessera exports and git sees
+  must be the same tree.
+- **Scale tests** — N agents, M changes, latency percentiles.
+- **The suite has no human in it.** Anything a test cannot run is not a promise.
+
+---
+
+## 8. Security and trust
+
+- **Server-side ACL.** Roles from Kiln: read, write, land, admin. Policy is
+  enforced where the operation happens, not by the client's promise.
+- **Agents cannot land or edit landed states.** The fence is a server rule.
+- **Evidence is append-only.** An agent can create evidence, never edit or
+  delete one. Actor identity comes from auth.
+- **Protected paths.** Workflow config, tests, CI definitions, policy files are
+  not writable by a change.
+- **Signing (optional).** Signed states and evidence by key.
+- **The operation log is the audit trail.** Append-only; every mutation names
+  actor, command, time, reason.
+
+---
+
+## 9. Scale and performance targets (fill in before Phase 2)
+
+| Metric | Target |
+|---|---|
+| common commands (status, diff, log, describe) | < 50 ms p99 locally |
+| join of two states | < 200 ms p99 for repos up to 100k changes |
+| concurrent agents per repo | 100 with no lock contention |
+| repository size | define the largest repo to support (Kiln monorepo?) |
+| storage overhead vs git | ≤ 2× at rest |
+
+---
+
+## 10. Risks
+
+| Risk | Mitigation |
+|---|---|
+| commutation is too expensive | Phase 7 is separate; Phases 2–5 stand without it |
+| scope creep into a general VCS | non-goal; git bridge only, no full git re-implementation |
+| Kiln swap stalls | flag per repo; dual-write; export back to git at any time |
+| agents misuse the CLI | server-side ACL and validation; structured errors; fences |
+| storage corruption | content-addressed, fsync, fault-injection tests |
+| we rebuild jj for nothing | reuse ideas; conformance suite measures the difference |
+| format churn after launch | versioned schemas, migration tests |
+
+---
+
+## 11. Open questions
+
+- Import: full git history as changes, or trunk tip + open work only?
+- One store for many repos or one per repo? (Kiln already has per-repo dirs)
+- Who is the single writer of the landed set: Kiln's landing controller, a bot?
+- Do we need non-code isolation (services, DBs, ports)? Not this system.
+- Who may define policy (Kiln roles)?
+- Blood compiles to native and WASM — ship native `tess`/`tessd`; is a WASM build wanted (e.g. in-browser Kiln UI)? Kiln stays Rust, so integration is HTTP/JSON via `tessd` — is FFI embedding ever needed?
+- Does any external tool need to clone a Tessera repo directly (beyond the bridge)?
+
+---
+
+## 12. Definition of v1 (smallest valuable release)
+
+`tess` CLI + `tessera-core` package in Blood (0.0.25):
+workspace, change, state, join, conflict (pair-keyed), resolution, operation
+log, undo, candidate, evidence, landing, actor, JSON everywhere, one repo.
+No server, no UI. A conformance suite it passes.
+
+Then Kiln integration in v2.
+
+---
+
+## 13. Name
+
+**Tessera** — one tile of a mosaic. A change is a tessera; many tiles make the
+picture, which is the state.
+
+| Thing | Name |
+|---|---|
+| project | Tessera |
+| CLI binary | `tess` (4 letters, like `git`) |
+| server binary | `tessd` |
+| core library | `tessera-core` |
+| Blood package | `tessera` |
+| repository flag | `vcs = "tessera"` |
+
+Commands read: `tess new`, `tess join`, `tess log`, `tess diff`, `tess land`.
+
+## 14. Sources
+
+- Patrick Debois, *concurrent.cd — A Field Guide to Concurrent Delivery* — https://concurrent.cd/
+  and https://jedi.be/blog/2026/concurrent-cd/
+- Anthropic, *Redesigning source control at Anthropic* (Scion) — https://www.anthropic.com/engineering/redesigning-source-control
+- Jujutsu — https://jj-vcs.dev/
+- Pijul — https://pijul.org/
+- Mercurial — absorb, changeset evolution, phases, revsets
+- Kiln — `/Users/tacoda/tacoda/kiln` (README.md, src/support/git.rs, src/support/worktree.rs, src/actions/*, src/http/handlers/git.rs, src/workflows/sync_mirror.rs)
+- Blood — https://blood-lang.org/ · https://github.com/anomalyco/blood (0.0.25, installed at `~/.blood/bin/blood`) — the implementation language; see `~/tacoda/harmonograph` for package conventions
+- Kizuno18, *Worktrees don't stop semantic contract drift*; Anthropic, *What does CI mean at agent scale?*; GitHub, *Ref-CAS*; Steve Kinney, *Worktrees do not isolate services* — all at concurrent.cd
