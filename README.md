@@ -1,8 +1,10 @@
 # Zygote
 
 An agent-first version control system. The primary user is an agent: one
-short command, JSON in and out, no git underneath. A *zygote* is the first cell — a **change** is a cell, a
-**state** is the tissue it forms.
+short command, JSON in and out, no git underneath. The name Zygote is branding
+only — cells growing into tissue over time, fitting for a system written in
+Blood. The vocabulary is deliberately plain: a **change**, a **state**, a
+workspace, a conflict.
 
 This repository is developed on the **Phase-0 baseline** (PLAN.md §6): jj
 0.48.0 over git storage, one workspace per agent, an `immutable_heads` fence,

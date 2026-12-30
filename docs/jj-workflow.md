@@ -2,7 +2,9 @@
 
 How to work in this repo with jj 0.48.0, through `bin/zygo`. Written for
 someone who knows git. Everything below is runnable; `demo/jj-demo.sh` is the
-same workflow as a script (uses `/tmp`, safe to re-run).
+same workflow as a script (uses `/tmp`, safe to re-run). The name Zygote is
+branding only — the vocabulary here is plain: change, state, workspace,
+conflict.
 
 ## The mental model (differs from git in five ways)
 

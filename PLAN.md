@@ -35,7 +35,7 @@ zygod         HTTP/JSON service that Kiln speaks to (and remote agents can too)
 zygote-core  the library both use
 ```
 
-**Name.** Zygote. The command is `zygo` — four letters, like `git`. A zygote is the first cell; a change is a cell and a state is the tissue it forms.
+**Name.** Zygote — branding only (cells growing into tissue over time, written in Blood). The command is `zygo` — four letters, like `git`. The interface vocabulary stays plain: a change is a change, a state is a state (C1).
 
 ---
 
@@ -45,6 +45,8 @@ These are interface contracts, not aspirations.
 
 - **C1 — vocabulary.** state · change · workspace · conflict · resolution ·
   candidate · evidence · landing · operation · actor. Ten nouns. No synonyms.
+  The product name (Zygote) is the only metaphor; commands, docs, and JSON
+  use these ten plain nouns and nothing else.
 - **C2 — ids.** Every object has a stable id with a documented format and a
   short form for citation. `change` ids survive rewrite; `state` ids are content
   derived; `operation` ids are ordered.
@@ -408,8 +410,7 @@ Then Kiln integration in v2.
 
 ## 13. Name
 
-**Zygote** — the first cell, from which every other cell divides. A change is
-a cell; many cells make the tissue, which is the state.
+**Zygote** — the name carries the growth metaphor (cells → tissue over time, fitting for a system written in Blood). It is branding only: objects are named plainly — change, state, workspace, conflict — per C1, so the learning curve is flat.
 
 | Thing | Name |
 |---|---|
