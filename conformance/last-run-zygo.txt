@@ -1,0 +1,13 @@
+conformance run (adapter: zygo built): 12 passed, 0 failed of 12
+  PASS  zy/z01.sh  PASS
+  PASS  zy/z02.sh  PASS
+  PASS  zy/z03.sh  PASS
+  PASS  zy/z04.sh  PASS
+  PASS  zy/z05.sh  PASS
+  PASS  zy/z06.sh  PASS
+  PASS  zy/z07.sh  PASS
+  PASS  zy/z08.sh  PASS
+  PASS  zy/z09.sh  PASS
+  PASS  zy/z10.sh  PASS
+  PASS  zy/z11.sh  PASS
+  PASS  zy/z12.sh  PASS

@@ -287,11 +287,14 @@ t02) is the target.
 - [x] property tests: join is commutative, associative, idempotent; state id is
       independent of application order (`blood test --seeds 0:300` green); L5
       resolution semantics tested
-- [ ] zygote adapter for `conformance/run.sh` so the suite scores the engine
-      itself, not just jj
+- [x] zygote-native conformance: `conformance/zy/` + `conformance/run-zygo.sh`
+      (adapter = the `zygo` binary itself)
+- [x] workspace materialization: `zygo checkout <slug> <change|st_id>` +
+      `zygo snapshot <change> <slug>` (I7: working copy derived, rebuildable)
 
-**Gate C:** acceptance tests 1, 2, 3, 5, 6, 7, 8, 12 pass locally — pending
-the conformance adapter above (core laws already green via property tests).
+**Gate C: met** — `bash conformance/run-zygo.sh` scores zygo 12/12
+(`conformance/last-run-zygo.txt`), including the pair-keyed resolution test (z02)
+that jj misses (t02, 11/12).
 
 ### Phase 3 — Agent surface (3–4 weeks)
 

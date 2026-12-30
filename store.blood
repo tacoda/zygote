@@ -154,3 +154,27 @@ pub fn list_ids(root: str, prefix: str) -> Vec<str> needs { std.sys.Fs } fails {
 pub fn is_landed(meta: RepoMeta, change_id: str) -> bool {
     meta.landed.contains(change_id)
 }
+
+// ---- workspaces on disk ------------------------------------------------------
+// A workspace is a disposable materialized view (C1, I7): files live under
+// .zygote/workspaces/<slug>/ and are always reconstructible from the store.
+
+pub fn wdir(root: str, slug: str) -> str { std.path.join(sdir(root), "workspaces/${slug}") }
+
+// relative paths stored in trees must never escape the workspace dir
+pub fn safe_rel(p: str) -> bool {
+    if p.len() == 0 || p.starts_with("/") { return false }
+    for seg in p.split("/") { if seg == ".." || seg == "" { return false } }
+    true
+}
+
+pub fn walk_files(dir: str, prefix: str, mut out: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for e in std.sys.Fs.list(dir)? {
+        let p = if prefix.len() == 0 { e.name.clone() } else { "${prefix}/${e.name}" }
+        match e.kind {
+            .Dir => walk_files(std.path.join(dir, e.name), p, mut out)?,
+            .Symlink | .Other => {},
+            .File => out.push(p),
+        }
+    }
+}
