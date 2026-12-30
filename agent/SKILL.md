@@ -9,9 +9,10 @@ description: >
 
 # Zygote VCS skill
 
-Zygote is an agent-first VCS. Vocabulary is fixed to ten nouns: state, change,
-workspace, conflict, resolution, candidate, evidence, landing, operation,
-actor. Everything is JSON; every error is structured
+Zygote is an agent-first VCS. Vocabulary is plain and fixed: core nouns are
+state, change, workspace, conflict, resolution, candidate, evidence, landing,
+operation, actor; first-class context objects are annotation, session, log,
+policy. Everything is JSON; every error is structured
 (`{code, objects, message, hint, retryable}`).
 
 ## Always
@@ -54,6 +55,25 @@ prefixes need `admin`; otherwise the answer is `E_POLICY_DENIED`. Inspect with
 shows the tested set, evidence, and who landed it. `zygo query candidates`
 lists candidates with their `landed` flag; a change landed inside a candidate
 is landed for `unlanded`, the fence, and `landed-trace`.
+
+## Context: sessions and logs
+
+Sessions and logs are first-class objects, like changes.
+
+```bash
+SS=$(zygo session start --intent "add greeting" --model "<your model>" | jq -r .session.id)
+export ZYGO_SESSION="$SS"                  # every mutation is attributed to it
+# ... work: new / put / join / ...
+zygo session append "$SS" --kind note --body "why this approach" --ref "$C"
+zygo session append "$SS" --kind output --file ./test-output.log --ref "$C"
+zygo query logs "$SS" [--kind note] [--ref "$C"]
+zygo session show "$SS"                    # logs, ops, changes touched
+zygo session end "$SS"
+```
+
+Logs are append-only (undo supersedes), `--file` payloads go to the content
+store (`content_id`), and `zygo evidence record ... --log <lg_id>` can cite a
+log entry as the output a verdict came from.
 
 ## Never
 

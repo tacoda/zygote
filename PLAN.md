@@ -27,6 +27,7 @@ Phases 0–4 are built, tested, and landed on `main` (GitHub `tacoda/zygote`).
 | Gate E — landed change → who tested what, on which state id | **met** | one query: `zygo query landed-trace <cd_id|change>` → candidate, state id, changes, evidence (actor, verdict), landings; `conformance/delivery.sh` PASS |
 | Gate F — one real Kiln repo on Zygote | Kiln-side work (user) | this repo's part: `zygod` HTTP/JSON service (`zygod.blood`, `conformance/zygod.sh` PASS); adapter/import/git bridge move to the Kiln repo |
 | Gate G — commutation layer | deferred by decision | v1 stops at Phase 4 (see Phase 7) |
+| Context — sessions and logs | **met (2026-12-30)** | `session start/end/list/show/append`, `query logs`, op `session` attribution, `evidence --log lg_...`; `conformance/context.sh` PASS |
 
 Current phase: **complete for this repo (Phases 0–4 + 8).** Phase 5's
 remaining work (Kiln adapter, import, git bridge) is done in the Kiln repo by
@@ -73,7 +74,9 @@ zygote-core  the library both use
 These are interface contracts, not aspirations.
 
 - **C1 — vocabulary.** state · change · workspace · conflict · resolution ·
-  candidate · evidence · landing · operation · actor. Ten nouns. No synonyms.
+  candidate · evidence · landing · operation · actor. Ten core nouns, no
+  synonyms. Context objects (annotation, session, log, policy) are first-class
+  and named plainly (see §4.4).
   The product name (Zygote) is the only metaphor; commands, docs, and JSON
   use these ten plain nouns and nothing else. (Explored 2026-12: a full
   cell/tissue mapping was considered and rejected for the interface — change,
@@ -169,6 +172,8 @@ actually touch. L1 may start simple.
 | `landing` | candidate, state_id, actor, time, seq | append-only, one writer |
 | `annotation` | anchor (change + content id), body, author | anchored to content, not line |
 | `policy` | actor/role, allowed ops, protected paths | enforced server-side |
+| `session` | id (`ss_` + 16 hex), actor, model, intent, workspace, started_ns, ended_ns, abandoned | an agent working period; context is first-class (see §4.4) |
+| `log` | id (`lg_` + 12 hex), session, seq, kind, body or content_id, refs, actor, time_ns, superseded | append-only context entry owned by a session: notes, plans, output, transcripts |
 
 ### 4.3 Storage decision (decided in Phase 1)
 
@@ -178,6 +183,30 @@ actually touch. L1 may start simple.
   Blood implementation, or FFI to libgit2 via an `allow_ffi` dep — decide in
   Phase 1.
 - Everything append-only; garbage collection by reachability only.
+
+### 4.4 Context — sessions and logs (added 2026-12-30)
+
+Agent sessions and their logs are as important as the source code, so they are
+first-class stored objects, not side files:
+
+- A **session** names an agent working period: actor, model, intent, optional
+  workspace, start/end times. Id `ss_` + 16 hex (random, like a change id).
+- A **log** entry is append-only context owned by a session: `kind`
+  (`note`, `plan`, `summary`, `output`, `transcript`, ...), an inline `body`
+  or a `content_id` in the content store for larger/binary payloads, and
+  `refs` to the objects the context is about. Id `lg_` + 12 hex, derived from
+  (session, seq, kind, body, content_id). Per-session `seq` starts at 1;
+  undo supersedes, never deletes (like annotations).
+- The **operation log** gains a `session` field: every mutation records which
+  session performed it (blank when none). Resolution is explicit like the
+  actor (C5/C12): `ZYGO_SESSION` env or `--session <ss_id>` on the CLI, the
+  `X-Zygo-Session` header on `zygod` — never guessed, never from the request
+  body auth.
+- `evidence`'s `--log` may name a `lg_...` id, so a test verdict points at the
+  captured output it came from.
+- Commands: `session start|end|list|show|append`; `query logs <ss_id>
+  [--kind] [--ref]`; undo of `session start` tombstones, undo of `session
+  append` supersedes. Sessions and logs are GC roots.
 
 ---
 
@@ -375,6 +404,25 @@ entries removed, exit-status rule documented). Evidence: `agent/blind-run.md`.
 - [x] "remember": structured intent record — `new`/`describe` take
       `--intent/--message` (summary, mandatory), `--why`, repeatable `--ref`
 
+### Context — sessions and logs (added 2026-12-30, §4.4)
+
+- [x] `session` object (`ss_` id, actor, model, intent, workspace, start/end,
+      abandoned tombstone) + `session start|end|list|show`
+- [x] `log` entries (`lg_` id, session, seq, kind, inline body or content_id
+      via `--file`, refs) appended with `session append <ss_id> --kind ...`;
+      read with `query logs <ss_id> [--kind] [--ref]`
+- [x] operation log `session` field: `ZYGO_SESSION` env / `--session <ss_id>`
+      on the CLI, `X-Zygo-Session` header on `zygod`; validated against the
+      session store (`E_UNKNOWN_ID` for an unknown session)
+- [x] `session show <ss_id>` returns the session, its log entries, its ops,
+      and the changes it created or edited; `session list` summarises open and
+      closed sessions with counts
+- [x] `evidence record --log <lg_id>` validates and links captured output;
+      `status` reports `sessions` and `logs`
+- [x] undo: `session start` tombstones, `session append` supersedes, `session
+      end` restores; GC keeps sessions, logs, and logged content
+- [x] `conformance/context.sh`; agent docs and MODEL.md updated
+
 **Gate E: met.** `zygo query landed-trace <cd_id|change>` answers in one JSON
 object which set was tested (`changes`), by whom and with what result
 (`evidence`: actor, check, verdict, log_ref), on which state id (`state_id`),
@@ -454,7 +502,7 @@ change identity stays a research item for later.
 A VCS must be verified like a compiler, not like a feature.
 
 - **Conformance suite** (Phase 1) — `conformance/run-zygo.sh` (12/12) +
-  `conformance/delivery.sh` + `conformance/zygod.sh`.
+  `conformance/delivery.sh` + `conformance/context.sh` + `conformance/zygod.sh`.
 - **Algebra property tests** — `blood test` (core_tests): join laws L1–L5, id
   determinism, order independence; random sets of random changes, seeded.
 - **Model-based tests** — `conformance/model.sh` (`model.py`): random

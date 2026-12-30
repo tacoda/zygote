@@ -102,3 +102,54 @@ test "fuzz: random CLI arguments always answer structured JSON, never trap" (see
         }
     }
 }
+
+
+test "session flow: start, attributed op, append log, query logs, show, end" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Random.Fixed } {
+        std.sys.Env.Test.set("ZYGO_REPO", "/sess")
+        std.sys.Env.Test.set("ZYGO_ACTOR", "agent:s")
+        let _ = dispatch(["init"])
+        let ss_out = dispatch(["session", "start", "--intent", "test session", "--model", "m1"])
+        let so: SessionOut = std.json.decode(ss_out)?
+        let ss = so.session.id.clone()
+        assert ss.starts_with("ss_")
+        assert so.session.model == "m1"
+        assert so.session.ended_ns == 0
+
+        std.sys.Env.Test.set("ZYGO_SESSION", ss.clone())
+        let c_out = dispatch(["new", "--intent", "change in session"])
+        let co: NewOut = std.json.decode(c_out)?
+        let lg_out = dispatch(["session", "append", ss.clone(), "--kind", "note", "--body", "looking", "--ref", co.change.clone()])
+        let lo: LogEntryOut = std.json.decode(lg_out)?
+        assert lo.log.session == ss
+        assert lo.log.seq == 1
+        assert lo.log.kind == "note"
+        assert lo.log.body == "looking"
+        assert lo.log.refs.len() == 1
+
+        let logs_out = dispatch(["query", "logs", ss.clone()])
+        let lgo: LogsOut = std.json.decode(logs_out)?
+        assert lgo.logs.len() == 1
+
+        let ops_out = dispatch(["log"])
+        let opo: LogOut = std.json.decode(ops_out)?
+        assert opo.ops.get_cloned(opo.ops.len() - 1).unwrap_or(Op { seq: 0u64, id: "", actor: "", session: "", command: "", args: Vec.new<str>(), before: "", after: "", reason: "", time_ns: 0u64 }).session == ss
+
+        let show_out = dispatch(["session", "show", ss.clone()])
+        let sho: SessionShowOut = std.json.decode(show_out)?
+        assert sho.logs.len() == 1
+        assert sho.changes.len() == 1
+        assert sho.changes[0] == co.change
+        assert sho.ops.len() >= 2
+
+        let list_out = dispatch(["session", "list"])
+        let slo: SessionListOut = std.json.decode(list_out)?
+        assert slo.sessions.len() == 1
+        assert slo.sessions[0].open
+
+        let end_out = dispatch(["session", "end", ss.clone()])
+        let seo: SessionOut = std.json.decode(end_out)?
+        assert seo.session.ended_ns > 0u64
+        std.sys.Env.Test.set("ZYGO_SESSION", "")
+    }
+}

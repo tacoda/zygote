@@ -155,3 +155,16 @@ test "command_role: reads need read, mutations need write, land and policy set a
     assert command_role(["land", "cd_x"]) == "land"
     assert command_role(["put", "c", "p", "v"]) == "write"
 }
+
+
+test "log ids are deterministic and keyed by session, seq, kind, body, content" {
+    let a = log_id("ss_1", 1u64, "note", "hello", "")
+    let b = log_id("ss_1", 1u64, "note", "hello", "")
+    assert a == b
+    assert a.starts_with("lg_")
+    assert log_id("ss_2", 1u64, "note", "hello", "") != a
+    assert log_id("ss_1", 2u64, "note", "hello", "") != a
+    assert log_id("ss_1", 1u64, "plan", "hello", "") != a
+    assert log_id("ss_1", 1u64, "note", "other", "") != a
+    assert log_id("ss_1", 1u64, "note", "hello", "cid") != a
+}

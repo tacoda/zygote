@@ -22,11 +22,14 @@ import sys, urllib.request, urllib.error
 port, method, path = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 body = sys.argv[4].encode() if len(sys.argv) > 4 and sys.argv[4] != "" else None
 token = sys.argv[5] if len(sys.argv) > 5 else ""
+session = sys.argv[6] if len(sys.argv) > 6 else ""
 r = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=body, method=method)
 if body is not None:
     r.add_header("Content-Type", "application/json")
 if token:
     r.add_header("Authorization", "Bearer " + token)
+if session:
+    r.add_header("X-Zygo-Session", session)
 try:
     with urllib.request.urlopen(r, timeout=5) as resp:
         sys.stdout.write(resp.read().decode())
@@ -72,6 +75,17 @@ out=$(req POST /v1/exec '{"args":["land","'"$C"'"]}' t-worker)
 jassert "$(body_of "$out")" 'd["code"] == "E_POLICY_DENIED"' || fail "worker land over http: $out"
 out=$(req POST /v1/exec '{"args":["land","'"$C"'"]}' t-admin)
 jassert "$(body_of "$out")" '"'"$C"'" in d["landed"]' || fail "admin land over http: $out"
+
+# context: a session id travels as a header (never as auth) and attributes ops
+out=$(req POST /v1/exec '{"args":["session","start","--intent","http work","--model","m1"]}' t-worker)
+SS=$(jget "$(body_of "$out")" 'd["session"]["id"]')
+case "$SS" in ss_*) ;; *) fail "session start over http: $out";; esac
+out=$(req POST /v1/exec '{"args":["new","--intent","via session header"]}' t-worker "$SS")
+jassert "$(body_of "$out")" 'len(d["change"]) == 32' || fail "new with session header: $out"
+out=$(req POST /v1/exec '{"args":["log"]}' t-admin)
+jassert "$(body_of "$out")" 'any(o["session"] == "'"$SS"'" and o["command"] == "new" for o in d["ops"])' || fail "session header not attributed: $out"
+out=$(req POST /v1/exec '{"args":["session","append","'"$SS"'","--kind","output","--body","over http"]}' t-worker "$SS")
+jassert "$(body_of "$out")" 'd["log"]["session"] == "'"$SS"'" and d["log"]["kind"] == "output"' || fail "append over http: $out"
 
 # routing and malformed bodies are structured
 out=$(req GET /v1/nope)

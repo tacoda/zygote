@@ -120,9 +120,11 @@ fn handle_conn(move client: std.os.Fd, repo: str, dev_actor: str, auth: AuthTabl
                 return
             }
             .Ok { actor } => {
+                // the session context id is a header (never auth); "" when absent
+                let session = header(text.clone(), "X-Zygo-Session:")
                 match decode_exec(body_of(text)) {
                     .None => send_json(client, "400 Bad Request", zygote.error_json("E_INVALID_ARG", "body must be {\"args\": [...]}", "POST /v1/exec with {\"args\": [\"status\"]}", false))?,
-                    .Some(req) => send_json(client, "200 OK", zygote.dispatch_in(repo.clone(), actor, req.args))?,
+                    .Some(req) => send_json(client, "200 OK", zygote.dispatch_in(repo.clone(), actor, session, req.args))?,
                 }
                 return
             }

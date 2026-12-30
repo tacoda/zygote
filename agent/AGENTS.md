@@ -3,11 +3,12 @@
 Copy this file into any repository that uses Zygote as its `vcs`. It is the
 whole contract; `zygo help --json` is the machine-readable reference.
 
-## The ten nouns
+## The nouns
 
-Every command, object, and JSON field uses exactly these ten nouns and no
-synonyms: **state · change · workspace · conflict · resolution · candidate ·
-evidence · landing · operation · actor**.
+Core nouns, no synonyms: **state · change · workspace · conflict · resolution ·
+candidate · evidence · landing · operation · actor**. First-class context
+objects: **annotation · session · log · policy**. Every command, object, and
+JSON field uses these plain names.
 
 ## Rules
 
@@ -40,6 +41,7 @@ evidence · landing · operation · actor**.
    `zygo query candidates`, `zygo query change <id>`, `zygo query state <st_id>`,
    `zygo diff <a> <b>`, `zygo conflict list`,
    `zygo query annotations <change>`, `zygo policy show`,
+   `zygo session list|show <ss_id>`, `zygo query logs <ss_id>`,
    `zygo query landed-trace <cd_id|change>`. A change landed as part of a
    landed candidate counts as landed (fenced, absent from `unlanded`, and
    `landed-trace <change>` resolves its candidate).
@@ -52,6 +54,20 @@ evidence · landing · operation · actor**.
 11. **Annotate content, not lines.** `zygo annotate <change> <path> --body
     <text>` anchors to (change, content id). Read them with
     `zygo query annotations <change> [--path <p>]`; undo supersedes.
+12. **Sessions and logs are context, and context is first-class.**
+    `zygo session start --intent "<what for>" [--model <name>] [--workspace
+    <slug>]` returns an `ss_` id. Export `ZYGO_SESSION=<ss_id>` (or pass
+    `--session <ss_id>`) so every mutation in the session is attributed in the
+    operation log. Append context with `zygo session append <ss_id> --kind
+    <note|plan|summary|output|transcript> (--body <text> | --file <path>)
+    [--ref <id>]...` — logs are append-only, file payloads live in the content
+    store (`content_id`), and `--ref` links them to changes, states,
+    evidence, ... Read them with `zygo query logs <ss_id> [--kind] [--ref]`;
+    `zygo session show <ss_id>` gives the session, its logs, its ops, and the
+    changes it touched; `zygo session list` summarises sessions.
+    `zygo evidence record <st_id> ... --log <lg_id>` links a verdict to the
+    captured output it came from. `zygo session end <ss_id>` closes a
+    session.
 
 ## The one query you will use most
 

@@ -1,18 +1,20 @@
-project: /tmp/zygo-demo-project.EnaL7C
+project: /tmp/zygo-demo-project.Edcxvi
 
 === 1. init a project ===
 True
 
-=== 2. agent:alice works in a workspace: change A adds src/greet.txt ===
+=== 2. agent:alice opens a session and works in a workspace: change A adds src/greet.txt ===
+session = ss_462d3d8854315ee0
 ['src/greet.txt']
-change A = 2aafcfc5dc61ddb05394bc94bd2d4a76
+{'log': 'lg_ad3e359b79b3', 'seq': 1}
+change A = 23a49d979bec4e1609591b90ddf4abd3
 
 === 3. agent:bob writes a conflicting version of the same file ===
-change B = 4f7142cf8537bbf8449f836d30aff98a
+change B = 63076c2b1a86e3754325de7be28c648c
 
 === 4. join A + B: the conflict is data, pair-keyed ===
-st_285dbd3602811004b9f905a6b7495b7b37a85801e703e1bb0f71e5edd1ee7f68
-conflict: cf_70d2fa33d3e5120a
+st_46778c10e385ccbe70d5ee870c33fc57f351275cc245cbb22ca34031a0f00206
+conflict: cf_a1e491f5a43882f3
 
 === 5. conflict as a work item: assign, close refused before resolve ===
 [('open', 'agent:alice', 'src/greet.txt')]
@@ -20,25 +22,31 @@ close before resolve -> E_INVALID_ARG
 [('closed', True)]
 
 === 6. annotations anchor to (change, content) ===
-an_1620bff2079a
+an_b4383bc5536b
 [('lowercase is preferred', 'agent:bob')]
 
-=== 7. candidate + evidence + landing (integrator only, behind a policy) ===
+=== 7. candidate + test output log + evidence + landing (integrator only, behind a policy) ===
+test output log = lg_7d6d93295a78, content = tests: 12 passed, 0 failed
+{'evidence': 'ev_11ef27452844', 'log_ref': 'lg_7d6d93295a78'}
 land as agent:alice -> E_POLICY_DENIED
-['cd_729744d027e6']
+['cd_9de81bc508c9']
 
 === 8. Gate E: one query tells what was tested, by whom, on which state ===
-{'landed': True, 'state_id': 'st_9229a942a7e4458005a120d36bb6026caddccc7b7caf2ba57aec46bfa1bd0241', 'changes': 2, 'evidence': [('tests', 'pass', 'agent:ci')], 'landings': [('agent:integrator', 'op_13_b25ca634')]}
-{'landed': True, 'candidate': 'cd_729744d027e6'}
+{'landed': True, 'state_id': 'st_9229a942a7e4458005a120d36bb6026caddccc7b7caf2ba57aec46bfa1bd0241', 'changes': 2, 'evidence': [('tests', 'pass', 'agent:ci')], 'landings': [('agent:integrator', 'op_18_e78fbb5d')]}
+{'landed': True, 'candidate': 'cd_9de81bc508c9'}
 protected path write as agent:alice -> E_POLICY_DENIED
 
 === 9. zygod: the same command surface over HTTP/JSON (local-only, token -> actor) ===
 GET /v1/version -> {"name":"zygote","version":"0.1.0","wire":"v1"}
-POST /v1/exec query candidates -> [('cd_729744d027e6', True)]
+POST /v1/exec query candidates -> [('cd_9de81bc508c9', True)]
+
+=== 9b. session context: the whole session in one query ===
+{'session': 'ss_462d3d8854315ee0', 'model': 'demo-model', 'logs': 1, 'ops': 3, 'changes': ['23a49d979bec4e1609591b90ddf4abd3']}
+[('ss_462d3d8854315ee0', False, 1, 4), ('ss_7b2fe6f4085af80a', False, 1, 3)]
 
 === 10. undo and gc ===
 {'tree_after_undo': {}}
 {'removed_objects': 1, 'removed_contents': 0}
 
 === PASS: full workflow on a temporary project ===
-{'head': 17, 'changes': 3, 'landed': ['cd_729744d027e6'], 'conflicts': ['cf_70d2fa33d3e5120a'], 'resolutions': 1}
+{'head': 23, 'changes': 3, 'landed': ['cd_9de81bc508c9'], 'conflicts': ['cf_a1e491f5a43882f3'], 'resolutions': 1, 'sessions': 2, 'logs': 2}

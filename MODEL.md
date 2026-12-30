@@ -25,6 +25,18 @@ candidate · evidence · landing · operation · actor.
 | landing | integer seq | `#<n>` | append-only, one writer (C2, O9); landing a candidate marks its changes landed (fence + unlanded queries expand landed candidates) |
 | annotation | `an_` + 12 hex blake3(change, content_id, body, actor) | first 8 | anchored to (change, content), never to a line number |
 | policy | `policy` (singleton object) | — | grants actor → role (read < write < land < admin), protected path prefixes; absent = default admin (unrestricted local mode) |
+| session | `ss_` + 16 hex (random) | first 8 | first-class context: an agent working period — actor, model, intent, workspace, started_ns, ended_ns (0 = open), abandoned (undo tombstone) |
+| log | `lg_` + 12 hex = blake3(session, seq, kind, body, content_id) | first 8 | append-only context owned by a session: kind (`note`, `plan`, `summary`, `output`, `transcript`, `command`, ...), inline body or `content_id` (content store, `--file`), refs, actor, time_ns, superseded (undo) |
+
+**Context is first-class.** Sessions and their logs are stored objects with
+ids, not side files. Every operation carries a `session` field (blank when
+none); the session is resolved explicitly — `ZYGO_SESSION` env or `--session
+<ss_id>` on the CLI, the `X-Zygo-Session` header on `zygod` — and validated
+(`E_UNKNOWN_ID` for an unknown session). `session show` returns the session,
+its log entries, its operations, and the changes it created or edited.
+`evidence --log` may cite a `lg_...` id. Undo of `session start` tombstones the
+session; undo of `session append` supersedes the entry (append-only, never
+deleted). Sessions, logs, and logged content are GC roots.
 
 ## 2. Operations — total, idempotent, non-interactive (C4–C6)
 
@@ -40,6 +52,8 @@ safe (C4). Every call names its actor (C12). No editor, pager, prompt, TTY.
 | `conflict list/assign/close` | conflict, owner? | the conflict as a work item: owner, status (open/resolved/closed); close needs an active resolution |
 | `annotate` | change, path, body | appends an annotation anchored to (change id, content id) — never a line |
 | `policy show/set` | grants, default role, protected prefixes | writes the singleton policy; enforced at dispatch before the command runs (C12) |
+| `session start/end/list/show/append` | intent, model?, workspace?; ss_id; kind, body or file, refs | opens/closes a session, appends an append-only log entry (inline or in the content store), reads sessions |
+| `query logs` | ss_id, kind?, ref? | the session's log entries in seq order |
 | `land` | candidate, evidence | integrator only; appends to landed set (O9) |
 | `undo` | op? | reverses via the operation log (O3); never destructive |
 | `workspace add/remove` | workspace, rev, lease | disposable views per agent (C1) |
@@ -60,8 +74,8 @@ safe (C4). Every call names its actor (C12). No editor, pager, prompt, TTY.
   rewritten by an agent; the fence is a server-side rule (O9, A5).
 - **I5** No command destroys content. Deletion is a state that omits
   something; content stays addressable; GC is by reachability only (O6).
-- **I6** Every mutation records actor, command, args, before/after, time,
-  reason (I8).
+- **I6** Every mutation records actor, session, command, args, before/after,
+  time, reason (I8).
 - **I7** The repository is the single source of truth; the working copy is
   derived and rebuildable (O5).
 - **I8** Deterministic: same inputs + same state → same answer and same ids on

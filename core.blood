@@ -52,6 +52,7 @@ pub struct Op {
     seq: u64
     id: str          // op_<seq>_<8hex>
     actor: str
+    session: str = ""  // ss_... the session that performed the op ("" if none)
     command: str
     args: Vec<str>
     before: str      // JSON of affected object before ("" if none)
@@ -103,6 +104,32 @@ pub struct Policy {
 }
 
 @derive(std.Json)
+pub struct Session {
+    id: str               // ss_ + 16 hex, random at creation
+    actor: str            // who the session runs as (C12)
+    model: str = ""       // model / harness (free text)
+    intent: str = ""      // what the session is for
+    workspace: str = ""   // optional workspace slug
+    started_ns: u64 = 0
+    ended_ns: u64 = 0     // 0 = still open
+    abandoned: bool = false  // tombstone (undo of session start); never deleted
+}
+
+@derive(std.Json)
+pub struct LogEntry {
+    id: str                 // lg_ + 12 hex = blake3(session, seq, kind, body, content_id)
+    session: str            // ss_... owner session
+    seq: u64                // per-session monotonic, starts at 1
+    kind: str               // note | plan | summary | output | transcript | command | ...
+    body: str               // inline text (short)
+    content_id: str = ""    // payload in the content store (large/binary, --file)
+    refs: Vec<str> = []     // objects this context refers to
+    actor: str = ""
+    time_ns: u64 = 0
+    superseded: bool = false  // undo marks; never deleted (I5)
+}
+
+@derive(std.Json)
 pub struct Workspace {
     id: str          // ws_<slug>
     slug: str
@@ -124,6 +151,18 @@ pub fn random_change_id() -> str needs { std.sys.Random } fails { std.os.Errno }
     b.push_u64_be(std.rand.below(std.rand.Bound(1u64 << 63))?)
     b.push_u64_be(std.rand.below(std.rand.Bound(1u64 << 63))?)
     std.enc.hex_str(b.view_of())
+}
+
+// 63 random bits as 16 lowercase hex with the session prefix
+pub fn random_session_id() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let b = std.bytes.Bytes.new()
+    b.push_u64_be(std.rand.below(std.rand.Bound(1u64 << 63))?)
+    "ss_${std.enc.hex_str(b.view_of())}"
+}
+
+pub fn log_id(move session: str, seq: u64, move kind: str, move body: str, move content_id: str) -> str {
+    let payload = "lg|${enc_str(session)}|${seq}|${enc_str(kind)}|${enc_str(body)}|${enc_str(content_id)}"
+    "lg_${std.enc.hex_str(std.hash.blake3(std.bytes.of_str(payload))[0..6])}"
 }
 
 fn enc_str(x: str) -> str { "${x.len()}:$x" }
@@ -195,6 +234,7 @@ pub fn command_role(args: [str]) -> str {
         "policy" => if args.len() > 1 && args[1] == "set" { "admin" } else { "read" },
         "version" | "help" | "status" | "log" | "query" | "diff" | "cat" | "join" => "read",
         "conflict" => if args.len() > 1 && args[1] == "list" { "read" } else { "write" },
+        "session" => if args.len() > 1 && (args[1] == "list" || args[1] == "show") { "read" } else { "write" },
         "workspace" => if args.len() > 1 && args[1] == "list" { "read" } else { "write" },
         _ => "write",
     }

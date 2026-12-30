@@ -45,7 +45,7 @@ blood build -o zygo  # native CLI binary
 | `MODEL.md` | Phase-1 spec: objects, id formats, operations, invariants, algebra laws, wire errors |
 | `conformance/` | the 12 acceptance tests (PROPERTIES.md §7); `bash conformance/run.sh` — jj scores 11/12 (Gate B) |
 | `package.blood`, `main.blood`, `zygod.blood`, `core.blood`, `store.blood` | the Blood package `zygote`: `zygo` CLI (`zygote.main`) and `zygod` HTTP/JSON service (`zygote.zygod.main`) |
-| `conformance/run-zygo.sh`, `conformance/delivery.sh`, `conformance/zygod.sh`, `conformance/model.sh`, `conformance/fault.sh`, `conformance/parallel.sh`, `conformance/gc.sh` | 12 acceptance tests; delivery checks; zygod HTTP smoke; model-based, fault-injection, concurrency, GC tests |
+| `conformance/run-zygo.sh`, `conformance/delivery.sh`, `conformance/context.sh`, `conformance/zygod.sh`, `conformance/model.sh`, `conformance/fault.sh`, `conformance/parallel.sh`, `conformance/gc.sh` | 12 acceptance tests; delivery checks; sessions/logs context; zygod HTTP smoke; model-based, fault-injection, concurrency, GC tests |
 | `bench/zygo-scale.sh`, `bench/last-run-zygo.txt` | scale/latency bench (N changes, C agents) and its last baseline |
 | `bench/jj-baseline.sh` | benchmark skeleton: jj op latencies on a synthetic repo |
 | `AGENTS.md` | the contract every agent follows in this repo |

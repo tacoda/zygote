@@ -106,32 +106,32 @@ pub fn get_content(root: str, cid: str) -> Vec<u8> needs { std.sys.Fs } fails { 
 // Callers hold std.sys.Fs.with_lock on <root>/.zygote/lock for each mutation.
 
 // write one op + bump head; caller must already hold the repo lock
-fn write_op_locked(root: str, move meta: RepoMeta, move actor: str, move command: str, move args: Vec<str>,
+fn write_op_locked(root: str, move meta: RepoMeta, move actor: str, move session: str, move command: str, move args: Vec<str>,
                      move before: str, move after: str, move reason: str) -> Op
     needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
     let seq = meta.head + 1
-    let payload = "op|${seq}|${enc_str(actor)}|${enc_str(command)}|${enc_str(before)}|${enc_str(after)}|${enc_str(reason)}"
+    let payload = "op|${seq}|${enc_str(actor)}|${enc_str(session)}|${enc_str(command)}|${enc_str(before)}|${enc_str(after)}|${enc_str(reason)}"
     let id = op_id(seq, payload)
-    let op = Op { seq, id, actor, command, args, before, after, reason, time_ns: std.perf.now_ns() }
+    let op = Op { seq, id, actor, session, command, args, before, after, reason, time_ns: std.perf.now_ns() }
     std.sys.Fs.write_atomic(std.path.join(pdir(root), "${seq}.json"), std.bytes.of_str(std.json.encode(op)))?
     write_meta(root.clone(), RepoMeta { version: meta.version, landed: clone_str_vec(meta.landed.view_of()), head: seq })?
     op
 }
 
 // append one op under the repo lock and bump head; returns the Op
-pub fn append_op(move root: str, move actor: str, move command: str, move args: Vec<str>,
+pub fn append_op(move root: str, move actor: str, move session: str, move command: str, move args: Vec<str>,
                    move before: str, move after: str, move reason: str) -> Op
     needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     std.sys.Fs.with_lock(lock_path(root), std.os.FlockMode.Exclusive, { =>
         let meta = read_meta(root)?
-        write_op_locked(root, meta, actor, command, args, before, after, reason)?
+        write_op_locked(root, meta, actor, session, command, args, before, after, reason)?
     })?
 }
 
 // integrator landing (C2, O9, I4): appends change_id to landed under the repo
 // lock; returns the landed set. Idempotent: landing twice is a no-op returning
 // the current set (C4).
-pub fn land_change(move root: str, move change_id: str, move actor: str, move reason: str) -> Vec<str>
+pub fn land_change(move root: str, move change_id: str, move actor: str, move session: str, move reason: str) -> Vec<str>
     needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     std.sys.Fs.with_lock(lock_path(root), std.os.FlockMode.Exclusive, { =>
         let meta = read_meta(root)?
@@ -140,7 +140,7 @@ pub fn land_change(move root: str, move change_id: str, move actor: str, move re
         }
         meta.landed.push(change_id.clone())
         let landed = clone_str_vec(meta.landed.view_of())
-        write_op_locked(root, meta, actor, "land", vec1(change_id), "", "", reason)?
+        write_op_locked(root, meta, actor, session, "land", vec1(change_id), "", "", reason)?
         landed
     })?
 }

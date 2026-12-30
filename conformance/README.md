@@ -39,6 +39,7 @@ over HTTP. Prints `PASS` or `FAIL: reason`.
 | `conformance/fault.sh` | Fault injection: 40 `kill -9` rounds mid-put; reopen is consistent (head == ops, dense seqs, no dangling content) and `--key` retries converge |
 | `conformance/parallel.sh` | 100 agents on one repo at once (200 ops), all succeed and are logged under their own actor |
 | `conformance/gc.sh` | GC by reachability: unreferenced state caches and orphan content collected; everything reachable (and op history) kept |
+| `conformance/context.sh` | Sessions and logs as first-class context: start/end/list/show/append, op `session` attribution (env, flag, zygod header), `query logs` filters, `evidence --log lg_...`, undo tombstones/supersedes, GC keeps context |
 | `bench/zygo-scale.sh [N] [C]` | Creation rate, read/join latency medians on N changes, and C concurrent agents (`bench/last-run-zygo.txt`) |
 
 `SEED`/`STEPS` tune `model.sh`; `N` tunes `parallel.sh`.
