@@ -1,19 +1,19 @@
-# Tessera
+# Zygote
 
 An agent-first version control system. The primary user is an agent: one
-short command, JSON in and out, no git underneath. A *tessera* is one tile of
-a mosaic — a **change** is a tile, a **state** is the picture.
+short command, JSON in and out, no git underneath. A *zygote* is the first cell — a **change** is a cell, a
+**state** is the tissue it forms.
 
 This repository is developed on the **Phase-0 baseline** (PLAN.md §6): jj
 0.48.0 over git storage, one workspace per agent, an `immutable_heads` fence,
 and a single serialized integrator that writes `landed`. jj is the stand-in
-and the reference, not the product — what gets built here is the `tess` CLI
-and the `tessera-core` library in Rust.
+and the reference, not the product — what gets built here is the `zygo` CLI
+and the `zygote-core` package in **Blood** 0.0.25, not Rust (see below).
 
 ## Version control for this repo
 
 - **jj 0.48.0 (pinned)**, git-colocated — this directory is also a git repo.
-- Remote: `origin = tacoda_github:tacoda/tessera.git`
+- Remote: `origin = tacoda_github:tacoda/zygote.git`
 - Trunk bookmark: `main`; the `trunk()` revset alias resolves to `main@origin`.
 
 ```sh
@@ -23,6 +23,17 @@ jj git push --remote origin --bookmark main   # publish trunk (landing controlle
 
 Agents never push — see `AGENTS.md`.
 
+## Implementation language
+
+**Blood** 0.0.25 (`~/.blood/bin/blood`) — one package `zygote`
+(`package.blood` + `*.blood` sources; conventions per `~/tacoda/harmonograph`):
+
+```sh
+blood check          # type-check
+blood test           # tests (auto-syncs disk)
+blood build -o zygo  # native CLI binary
+```
+
 ## Layout
 
 | Path | What |
@@ -30,7 +41,7 @@ Agents never push — see `AGENTS.md`.
 | `PLAN.md` | the work plan: product, Kiln integration, phases, gates, name |
 | `PROPERTIES.md` | the properties a VCS for agents must guarantee, with acceptance tests |
 | `AGENTS.md` | the contract every agent follows in this repo |
-| `bin/tess` | Phase-0 agent entrypoint (stamps the actor, execs jj) |
+| `bin/zygo` | Phase-0 agent entrypoint (stamps the actor, execs jj) |
 | `demo/jj-demo.sh` | reproducible demo of the jj agent workflow |
 | `demo/jj-demo-output.txt` | output of the last demo run |
 
@@ -39,7 +50,7 @@ Agents never push — see `AGENTS.md`.
 - [x] jj pinned at 0.48.0; shared repo config in `.jj/repo/config.toml`
 - [x] Fence: `revset-aliases."immutable_heads()" = "trunk() | landed()"`
 - [ ] Single serialized integrator writes `landed`
-- [x] `bin/tess` sets `JJ_USER="agent:<id>"`; `jj op log` is the journal
+- [x] `bin/zygo` sets `JJ_USER="agent:<id>"`; `jj op log` is the journal
 - [x] `.gitignore` hygiene; `.jj/` kept out of git via `.git/info/exclude`
 - [ ] `jj sparse set` / `jj util gc` timer
 - [x] Agent contract in `AGENTS.md`: no `jj git push`, no `jj op restore`, no `--ignore-immutable`

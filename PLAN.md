@@ -1,11 +1,11 @@
-# PLAN — Tessera, an agent-first VCS
+# PLAN — Zygote, an agent-first VCS
 
 Companion to `PROPERTIES.md`. This is the work plan: what to build, in what
 order, and what "done" means.
 
 **What it is.** A version control system whose primary user is an agent. Agents
 use it directly — a short CLI and a JSON API, no git underneath. Later it is
-the storage and delivery layer behind **Kiln** — Kiln speaks to `tessd` over
+the storage and delivery layer behind **Kiln** — Kiln speaks to `zygod` over
 HTTP/JSON — replacing git there, enabling features git cannot express, and
 retiring what git forced Kiln to do.
 
@@ -19,23 +19,23 @@ system. A code review UI.
 | | |
 |---|---|
 | Primary user | the agent: one short command, JSON in and out |
-| Second user | Kiln: speaks to `tessd` over HTTP/JSON, exposes it through the browser UI |
+| Second user | Kiln: speaks to `zygod` over HTTP/JSON, exposes it through the browser UI |
 | Relationship to git | compatible through a bridge for import/export and Kiln's mirrors; **not** the internal model |
 | Relation to jj | jj is the stand-in and the reference, not the product. Its workflow is the behaviour to match |
 | Relation to pijul | its model (commuting changes, pair-keyed conflict resolution) is the target |
-| Language | **Blood** (blood-lang.org, 0.0.25 pinned, `~/.blood/bin/blood`). Core package `tessera-core`, the `tess` CLI, the `tessd` HTTP service. Kiln stays Rust and reaches the core over HTTP/JSON, not by embedding |
+| Language | **Blood** (blood-lang.org, 0.0.25 pinned, `~/.blood/bin/blood`). Core package `zygote-core`, the `zygo` CLI, the `zygod` HTTP service. Kiln stays Rust and reaches the core over HTTP/JSON, not by embedding |
 | Licence | MIT, like Kiln |
 
 **Two shells, one core.** The same semantics must hold whether the caller is an
 agent on a laptop or Kiln's server:
 
 ```
-tess          local CLI, works on a directory, no server required
-tessd         HTTP/JSON service that Kiln speaks to (and remote agents can too)
-tessera-core  the library both use
+zygo          local CLI, works on a directory, no server required
+zygod         HTTP/JSON service that Kiln speaks to (and remote agents can too)
+zygote-core  the library both use
 ```
 
-**Name.** Tessera. The command is `tess` — four letters, like `git`. A tessera is one tile of a mosaic; a change is a tile and a state is the picture.
+**Name.** Zygote. The command is `zygo` — four letters, like `git`. A zygote is the first cell; a change is a cell and a state is the tissue it forms.
 
 ---
 
@@ -58,13 +58,13 @@ These are interface contracts, not aspirations.
 - **C7 — deterministic.** Same inputs and same state give the same answer and
   the same ids, on any machine.
 - **C8 — versioned interface.** Wire and output schemas carry a version.
-  `tess version --json` is the first call every agent makes.
-- **C9 — discoverable.** `tess help --json` lists every command, argument,
+  `zygo version --json` is the first call every agent makes.
+- **C9 — discoverable.** `zygo help --json` lists every command, argument,
   and error code. No man pages required.
 - **C10 — docs an agent can read.** An `AGENTS.md` a repo can drop in, a skill
   file, and worked examples of the ten core commands.
-- **C11 — no wizardry.** An agent can inspect everything: `tess log`, `tess op
-  log`, `tess state`, `tess diff`, with the same JSON shapes it writes with.
+- **C11 — no wizardry.** An agent can inspect everything: `zygo log`, `zygo op
+  log`, `zygo state`, `zygo diff`, with the same JSON shapes it writes with.
 - **C12 — actor identity.** Every call names its actor. In local mode the actor
   is taken from env/arg; in server mode it comes from auth, never from the client.
 
@@ -107,7 +107,7 @@ wrote a check for. See `PROPERTIES.md` M1–M9 and §7 of this plan.
 ### 4.1 Layers
 
 ```
-L5  shells      tess CLI · tessd HTTP/JSON · git bridge · Kiln UI
+L5  shells      zygo CLI · zygod HTTP/JSON · git bridge · Kiln UI
 L4  delivery    candidate · evidence · landing · conflict item · annotation · ACL
 L3  operations  workspace · operation log · undo · session
 L2  model       change · state · join · conflict · resolution
@@ -166,7 +166,7 @@ feature and replaces the mechanism under it.
 
 ### 5.2 Replacement map
 
-| today (git) | becomes (Tessera) |
+| today (git) | becomes (Zygote) |
 |---|---|
 | branch per change request | **candidate** — a named set of changes |
 | worktree per change request | **workspace** |
@@ -183,13 +183,13 @@ feature and replaces the mechanism under it.
 
 1. **Import.** Read a git repo into the store. Decide: full history as changes
    (good for blame) or trunk tip as a base state plus open change requests.
-2. **Flag per repository**: `vcs = "git" | "tessera"`. New repositories start on Tessera.
+2. **Flag per repository**: `vcs = "git" | "zygote"`. New repositories start on Zygote.
 3. **Dual-write window**: every landing also pushes to git trunk (the bridge), so
    GitLab-style mirrors and external clones keep working.
-4. **Read path**: Kiln UI reads from Tessera for that repo (candidates, states).
-5. **Write path**: land through Tessera; git becomes an export.
-6. **Retire** the git path when a repository has X days on Tessera with no incident.
-7. **Rollback is always possible**: Tessera → git export exists for any state.
+4. **Read path**: Kiln UI reads from Zygote for that repo (candidates, states).
+5. **Write path**: land through Zygote; git becomes an export.
+6. **Retire** the git path when a repository has X days on Zygote with no incident.
+7. **Rollback is always possible**: Zygote → git export exists for any state.
 
 ### 5.4 What Kiln keeps, enables, retires
 
@@ -214,7 +214,7 @@ discussions, issues, floor plan, mirrors (via the bridge).
 - worktree path bookkeeping
 - merge-commit shas in `ChangeRequest.merge_commit_sha`
 - the diff-comment "line" anchor (becomes content anchor)
-- the git smart-HTTP paths for Tessera repositories (bridge keeps a read-only git view)
+- the git smart-HTTP paths for Zygote repositories (bridge keeps a read-only git view)
 
 ### 5.5 UI (later)
 
@@ -250,7 +250,7 @@ The thing that makes the rest testable.
 
 - [ ] `MODEL.md`: objects, operations, ids, invariants, algebra laws
 - [ ] `conformance/`: the tests from `PROPERTIES.md` §7, runnable against any
-      implementation (first against a jj adapter, later against Tessera)
+      implementation (first against a jj adapter, later against Zygote)
 - [ ] id formats, wire schema, error-code table
 - [ ] storage decision + benchmark skeleton
 
@@ -264,7 +264,7 @@ conflict identity) is the target.
 - [ ] content store, change, state, join, conflict, resolution
 - [ ] pair-keyed conflict identity from the start
 - [ ] workspace, operation log, undo
-- [ ] `tess` CLI, read and write paths
+- [ ] `zygo` CLI, read and write paths
 - [ ] property tests: join is commutative, associative, idempotent; state id is
       independent of application order; nothing is lost; concurrent ops merge
 
@@ -293,13 +293,13 @@ by whom, with what result, on which state id.
 
 ### Phase 5 — Kiln integration (6–10 weeks)
 
-- [ ] adapter behind `vcs = "tessera"` per repository; import from git
+- [ ] adapter behind `vcs = "zygote"` per repository; import from git
 - [ ] git bridge: export a state to a git branch; push to mirrors
 - [ ] dual-write window; rollback path
 - [ ] read path in Kiln UI: candidates, states, conflicts
 - [ ] UI-lite: candidate list + conflict list
 
-**Gate F:** one real Kiln repository on Tessera in production; mirrors still
+**Gate F:** one real Kiln repository on Zygote in production; mirrors still
 work; rollback tested.
 
 ### Phase 6 — Full UI (parallel from Phase 5)
@@ -335,7 +335,7 @@ A VCS must be verified like a compiler, not like a feature.
 - **Fault injection** — kill mid-operation; the repo must reopen to a
   consistent state, never half-applied.
 - **Fuzz the parser** — ids, diffs, CLI arguments.
-- **Differential tests of the git bridge** — what Tessera exports and git sees
+- **Differential tests of the git bridge** — what Zygote exports and git sees
   must be the same tree.
 - **Scale tests** — N agents, M changes, latency percentiles.
 - **The suite has no human in it.** Anything a test cannot run is not a promise.
@@ -390,14 +390,14 @@ A VCS must be verified like a compiler, not like a feature.
 - Who is the single writer of the landed set: Kiln's landing controller, a bot?
 - Do we need non-code isolation (services, DBs, ports)? Not this system.
 - Who may define policy (Kiln roles)?
-- Blood compiles to native and WASM — ship native `tess`/`tessd`; is a WASM build wanted (e.g. in-browser Kiln UI)? Kiln stays Rust, so integration is HTTP/JSON via `tessd` — is FFI embedding ever needed?
-- Does any external tool need to clone a Tessera repo directly (beyond the bridge)?
+- Blood compiles to native and WASM — ship native `zygo`/`zygod`; is a WASM build wanted (e.g. in-browser Kiln UI)? Kiln stays Rust, so integration is HTTP/JSON via `zygod` — is FFI embedding ever needed?
+- Does any external tool need to clone a Zygote repo directly (beyond the bridge)?
 
 ---
 
 ## 12. Definition of v1 (smallest valuable release)
 
-`tess` CLI + `tessera-core` package in Blood (0.0.25):
+`zygo` CLI + `zygote-core` package in Blood (0.0.25):
 workspace, change, state, join, conflict (pair-keyed), resolution, operation
 log, undo, candidate, evidence, landing, actor, JSON everywhere, one repo.
 No server, no UI. A conformance suite it passes.
@@ -408,19 +408,19 @@ Then Kiln integration in v2.
 
 ## 13. Name
 
-**Tessera** — one tile of a mosaic. A change is a tessera; many tiles make the
-picture, which is the state.
+**Zygote** — the first cell, from which every other cell divides. A change is
+a cell; many cells make the tissue, which is the state.
 
 | Thing | Name |
 |---|---|
-| project | Tessera |
-| CLI binary | `tess` (4 letters, like `git`) |
-| server binary | `tessd` |
-| core library | `tessera-core` |
-| Blood package | `tessera` |
-| repository flag | `vcs = "tessera"` |
+| project | Zygote |
+| CLI binary | `zygo` (4 letters, like `git`) |
+| server binary | `zygod` |
+| core library | `zygote-core` |
+| Blood package | `zygote` |
+| repository flag | `vcs = "zygote"` |
 
-Commands read: `tess new`, `tess join`, `tess log`, `tess diff`, `tess land`.
+Commands read: `zygo new`, `zygo join`, `zygo log`, `zygo diff`, `zygo land`.
 
 ## 14. Sources
 

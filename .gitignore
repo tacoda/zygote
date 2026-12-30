@@ -1,5 +1,14 @@
-# Rust build artifacts (Phase 2+)
-/target/
+# Blood build artifacts (package cache + native objects/binaries)
+.blood/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/zygo
+/zygod
 
 # OS noise
 .DS_Store
